@@ -201,6 +201,93 @@ def normalized(value: Any) -> str:
     return "" if value is None else str(value).casefold()
 
 
+def build_alert_triage(alert: dict[str, Any], position: int) -> dict[str, Any]:
+    """Build a deterministic, evidence-linked triage note without asserting compromise."""
+    severity = normalized(alert.get("severity")) or "unknown"
+    severity_guidance = {
+        "critical": "Prioritize immediate analyst review.",
+        "high": "Prioritize investigation and correlate with surrounding activity.",
+        "medium": "Review in context and correlate with related events.",
+        "low": "Record and review if supported by other indicators.",
+    }
+    facts: list[dict[str, str]] = []
+    fields = (
+        ("source_tool", "Detection source"),
+        ("rule_id", "Rule identifier"),
+        ("rule_name", "Rule name"),
+        ("title", "Alert title"),
+        ("timestamp_utc", "Event timestamp (UTC)"),
+        ("src_ip", "Source IP"),
+        ("src_port", "Source port"),
+        ("dst_ip", "Destination IP"),
+        ("dst_port", "Destination port"),
+        ("protocol", "Protocol"),
+        ("hostname", "Hostname"),
+        ("url", "URL"),
+        ("uid", "Zeek connection UID / source UID"),
+        ("flow_id", "Suricata flow ID"),
+        ("signature_id", "Signature ID"),
+        ("capture_id", "Capture ID"),
+        ("capture_sha256", "Capture SHA-256"),
+        ("analysis_run_id", "Analysis run ID"),
+    )
+    for key, label in fields:
+        value = alert.get(key)
+        if value is not None and str(value).strip():
+            facts.append({"field": key, "label": label, "value": str(value)})
+
+    evidence_refs = alert.get("evidence_refs")
+    if isinstance(evidence_refs, list):
+        for ref in evidence_refs:
+            if isinstance(ref, str) and ref.strip():
+                facts.append({"field": "evidence_refs", "label": "Evidence reference", "value": ref})
+
+    missing = []
+    if not alert.get("timestamp_utc"):
+        missing.append("Event timestamp is not present in this alert.")
+    if not alert.get("src_ip") or not alert.get("dst_ip"):
+        missing.append("One or both network endpoints are not present.")
+    if not alert.get("capture_sha256"):
+        missing.append("Capture SHA-256 is not attached to this alert response.")
+    if not alert.get("evidence") and not evidence_refs:
+        missing.append("No raw evidence text or evidence references are attached.")
+    if not alert.get("uid") and not alert.get("flow_id"):
+        missing.append("No source-native connection or flow identifier is available.")
+
+    steps = [
+        "Open the referenced PCAP and validate the triggering packets or events.",
+        "Review activity immediately before and after the alert timestamp.",
+        "Correlate source and destination endpoints with other alerts from the same capture.",
+        "Verify the rule meaning, threshold, and detection context before escalating.",
+    ]
+    if alert.get("uid"):
+        steps.insert(1, "Use the source UID to pivot into the matching Zeek connection and related logs.")
+    elif alert.get("flow_id"):
+        steps.insert(1, "Use the Suricata flow ID to inspect the matching flow and packet context.")
+
+    return {
+        "alert_id": f"alert-{position + 1:06d}",
+        "assessment_type": "deterministic_evidence_triage",
+        "risk_priority": severity if severity in severity_guidance else "unknown",
+        "priority_guidance": severity_guidance.get(
+            severity, "Severity is missing or unrecognized; determine priority from source evidence."
+        ),
+        "assessment": (
+            "This note organizes fields already present in the alert. "
+            "It does not establish maliciousness, successful exploitation, C2, exfiltration, or compromise."
+        ),
+        "observed_facts": facts,
+        "missing_context": missing,
+        "recommended_steps": steps,
+        "limitations": [
+            "No external AI service is called and no alert data leaves the local API.",
+            "No packet payload is independently re-analysed by this endpoint.",
+            "Severity is copied from the detection output and is not an independent confidence score.",
+            "Analyst validation is required before incident classification.",
+        ],
+    }
+
+
 def unavailable_response(exc: AlertsDataError) -> JSONResponse:
     return JSONResponse(
         status_code=503,
@@ -330,6 +417,24 @@ def get_alert(alert_id: str, capture_id: str | None = None):
         if id(alerts[position]) not in selected_ids:
             return JSONResponse(status_code=404, content={"error": {"code": "alert_not_found", "message": "Alert not found"}})
     return {"alert": response_alert(alerts[position], position)}
+
+
+@app.get("/api/alerts/{alert_id}/triage")
+def get_alert_triage(alert_id: str, capture_id: str | None = None):
+    match = ALERT_ID_PATTERN.fullmatch(alert_id)
+    if not match:
+        return JSONResponse(status_code=404, content={"error": {"code": "alert_not_found", "message": "Alert not found"}})
+    position = int(match.group(1)) - 1
+    payload = load_dataset()
+    alerts = payload["alerts"]
+    if position < 0 or position >= len(alerts):
+        return JSONResponse(status_code=404, content={"error": {"code": "alert_not_found", "message": "Alert not found"}})
+    if capture_id is not None:
+        captures = normalize_captures(payload, alerts)
+        selected_ids = {id(alert) for alert in filter_by_capture(alerts, captures, capture_id)}
+        if id(alerts[position]) not in selected_ids:
+            return JSONResponse(status_code=404, content={"error": {"code": "alert_not_found", "message": "Alert not found"}})
+    return {"triage": build_alert_triage(alerts[position], position)}
 
 
 @app.get("/api/captures")

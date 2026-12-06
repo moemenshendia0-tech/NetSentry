@@ -190,3 +190,35 @@ def test_alerts_file_system_paths_are_not_exposed(tmp_path, monkeypatch):
     assert alerts.status_code == 503
     assert alerts.json()["error"]["message"] == "Alerts file is unavailable"
     assert str(tmp_path) not in alerts.text
+
+
+
+def test_alert_triage_returns_only_evidence_backed_facts_and_safe_guidance(client):
+    response = client[0].get("/api/alerts/alert-000001/triage")
+    assert response.status_code == 200
+    triage = response.json()["triage"]
+    assert triage["assessment_type"] == "deterministic_evidence_triage"
+    assert triage["risk_priority"] == "high"
+    assert triage["observed_facts"] == [
+        {"field": "source_tool", "label": "Detection source", "value": "Zeek"},
+        {"field": "rule_id", "label": "Rule identifier", "value": "NET-001"},
+        {"field": "title", "label": "Alert title", "value": "Executable download"},
+        {"field": "src_ip", "label": "Source IP", "value": "10.0.0.1"},
+        {"field": "dst_ip", "label": "Destination IP", "value": "203.0.113.10"},
+    ]
+    assert "No packet payload is independently re-analysed by this endpoint." in triage["limitations"]
+    assert "maliciousness" in triage["assessment"]
+    assert any("PCAP" in step for step in triage["recommended_steps"])
+
+
+def test_alert_triage_respects_capture_scope_and_invalid_ids(client):
+    assert client[0].get("/api/alerts/not-an-id/triage").status_code == 404
+    assert client[0].get("/api/alerts/alert-000001/triage?capture_id=missing").status_code == 404
+
+
+def test_alert_triage_does_not_modify_source_dataset(client):
+    before = client[1].read_text(encoding="utf-8")
+    response = client[0].get("/api/alerts/alert-000001/triage")
+    after = client[1].read_text(encoding="utf-8")
+    assert response.status_code == 200
+    assert before == after
