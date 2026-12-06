@@ -1,5 +1,7 @@
 # NetSentry
 
+[![NetSentry CI](https://github.com/moemenshendia0-tech/NetSentry/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/moemenshendia0-tech/NetSentry/actions/workflows/ci.yml)
+
 **Full title:** Network Threat Detection & Malware Intelligence Platform
 
 **Subtitle:** C2 Communication Analysis, Data Exfiltration Investigation & Malware Intelligence
