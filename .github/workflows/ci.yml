@@ -9,8 +9,9 @@ on:
 permissions:
   contents: read
 
+# Keep push and pull_request runs independent.
 concurrency:
-  group: netsentry-ci-${{ github.workflow }}-${{ github.ref }}
+  group: netsentry-ci-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
