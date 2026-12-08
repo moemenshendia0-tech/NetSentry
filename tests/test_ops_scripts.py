@@ -191,16 +191,22 @@ def _fake_backup(tmp_path):
     return backup
 
 
-def test_restore_test_refuses_unexpected_destination(tmp_path):
+def test_restore_test_refuses_existing_destination(tmp_path):
+    # The path ends with the expected name and contains files: it must not be
+    # deleted or modified just because of its name.
     backup = _fake_backup(tmp_path)
-    dest = tmp_path / "not-a-restore-path"
+    dest = tmp_path / "NetSentry-restore-test"
+    dest.mkdir()
+    sentinel = dest / "keep.txt"
+    sentinel.write_text("do not delete", encoding="utf-8")
     env = {**os.environ, "NETSENTRY_RESTORE_DIR": str(dest), "NETSENTRY_RESTORE_SMOKE": "skip"}
 
     result = subprocess.run(["bash", str(RESTORE), str(backup)], env=env, capture_output=True, text=True)
 
     assert result.returncode == 1
-    assert "refusing to delete unexpected path" in result.stdout + result.stderr
-    assert not dest.exists()
+    assert "refusing to use an existing path" in result.stdout + result.stderr
+    assert sentinel.read_text(encoding="utf-8") == "do not delete"
+    assert not (dest / "payload.txt").exists()
 
 
 def test_restore_test_smoke_skip_stops_after_verification(tmp_path):
@@ -219,3 +225,57 @@ def test_restore_test_smoke_skip_stops_after_verification(tmp_path):
     assert "RESTORE VERIFICATION COMPLETE" in result.stdout
     assert "smoke tests skipped" in result.stdout
     assert (dest / "payload.txt").read_text(encoding="utf-8") == "synthetic archive content"
+
+
+FAKE_BACKUP_DOCKER = """#!/usr/bin/env python3
+import sys
+
+args = sys.argv[1:]
+if args[:2] == ["image", "inspect"]:
+    sys.exit(0)
+if args and args[0] == "save":
+    target = args[args.index("-o") + 1]
+    with open(target, "wb") as handle:
+        handle.write(b"synthetic image archive")
+    sys.exit(0)
+sys.exit(0)
+"""
+
+
+def test_backup_creates_owner_only_files(tmp_path):
+    project = tmp_path / "project"
+    (project / "config").mkdir(parents=True)
+    # Dummy content only; this is never the real secret file.
+    (project / "config" / "api.env").write_text("PLACEHOLDER=not-a-secret\n", encoding="utf-8")
+    for name in ("ops", "kali-static", "pipeline"):
+        (project / name).mkdir()
+    for name in ("compose.yaml", "compose.rita.yaml", "RUNBOOK.md", "FINAL_MIGRATION_REPORT.md"):
+        (project / name).write_text("synthetic\n", encoding="utf-8")
+
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    docker = bin_dir / "docker"
+    docker.write_text(FAKE_BACKUP_DOCKER, encoding="utf-8")
+    docker.chmod(0o755)
+    env = {
+        **os.environ,
+        "NETSENTRY_ROOT": str(project),
+        "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+    }
+
+    result = subprocess.run(
+        ["bash", str(ROOT / "ops" / "backup.sh")],
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+
+    assert result.returncode == 0, result.stderr
+    backup = next((project / "backups").iterdir())
+    assert backup.stat().st_mode & 0o777 == 0o700
+    for name in ("README-BACKUP.txt", "project.tar.gz", "images.tar", "SHA256SUMS"):
+        assert (backup / name).stat().st_mode & 0o777 == 0o600, name
+    check = subprocess.run(
+        ["sha256sum", "-c", "SHA256SUMS"], cwd=backup, capture_output=True, text=True
+    )
+    assert check.returncode == 0

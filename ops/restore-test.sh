@@ -11,8 +11,8 @@
 # - The restored API runs as UID 10001. When this script runs as root it gives
 #   the restored analysis store to that UID; otherwise it prints the command to
 #   do so (needed on a Linux filesystem, unnecessary on DrvFs).
-# - $DEST is deleted before extraction, and only when it ends in
-#   NetSentry-restore-test.
+# - $DEST must not already exist. Existing paths are refused, never deleted:
+#   a directory name alone is not treated as a safety guarantee.
 #
 # Smoke mode (NETSENTRY_RESTORE_SMOKE):
 #   auto  (default) run the live-stack checks only if the restored archive has
@@ -145,10 +145,13 @@ main() {
 
   echo
   echo "===== EXTRACT TO $DEST ====="
-  case "$DEST" in
-    */NetSentry-restore-test) rm -rf "$DEST" ;;
-    *) echo "refusing to delete unexpected path: $DEST" >&2; exit 1 ;;
-  esac
+  # Never delete or reuse an existing path. The directory name alone is not a
+  # safety guarantee: any path could end in NetSentry-restore-test.
+  if [ -e "$DEST" ] || [ -L "$DEST" ]; then
+    echo "refusing to use an existing path: $DEST" >&2
+    echo "remove or rename it yourself, or set NETSENTRY_RESTORE_DIR to a new directory." >&2
+    exit 1
+  fi
   mkdir -p "$DEST"
   tar -xzf "$backup/project.tar.gz" -C "$DEST"
   prepare_restored_data "$DEST"
