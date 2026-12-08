@@ -15,6 +15,7 @@ The project helps organize evidence for investigation. Alerts, indicators, and p
 - [Final technical report](reports/FINAL_TECHNICAL_REPORT_2026-12-03.md) — implementation, live verification, Kali/static-analysis results, tests, and limitations.
 - [Professor demonstration guide](docs/FINAL_DEMO_GUIDE.md) — the short, six-step walkthrough.
 - [155-alert restore and verification record](reports/RESTORE_155_2026-12-02.md) — runtime restore, provenance, and checks.
+- [Docker runbook](RUNBOOK.md) — deployment, health checks, backup/restore, and optional RITA.
 - [Start the verified local demo](#start-the-verified-local-demo) — one-command launcher.
 
 ## Project Overview
@@ -72,7 +73,7 @@ input hashes by validated `capture_id`; this does not repair the old manifest.
 - Flutter dashboard for capture selection, capture-scoped statistics and network analysis, alert search and filters, sorting, pagination, alert details, and CSV export.
 - Local static-analysis CLI for bounded PE/ELF metadata and printable strings, with schema-validated JSON case storage.
 - Optional MalwareBazaar hash-metadata lookup. The integration does not upload or download sample files.
-- An optional Kali WSL inspection API action with a fixed tool allowlist and input/output limits. It was verified locally on 2026-12-03 with the installed `kali-linux` WSL distribution and a synthetic benign ELF; availability remains environment-dependent and is not a sandbox.
+- An optional Kali static-inspection API action backed by a containerised service (with a local WSL fallback) and a fixed tool allowlist and input/output limits. It was verified locally on 2026-12-03 with a synthetic benign ELF; availability remains environment-dependent and is not a sandbox.
 
 ### Not implemented or not available as an integrated capability
 
@@ -105,7 +106,7 @@ flowchart LR
   logs -. "separate offline workflow" .-> rita["RITA"]
 ```
 
-RITA is a separate offline analysis path over Zeek logs; it is not invoked by the unified pipeline or served by the API/dashboard. Separately, the Malware Intelligence workflow stores local file-analysis cases and related records as JSON. MalwareBazaar is an optional hash-metadata provider. The optional Kali WSL action invokes tools through the local WSL distribution; it is not a connection to the separate Kali workspace.
+RITA is a separate offline analysis path over Zeek logs; it is not invoked by the unified pipeline or served by the API/dashboard. Separately, the Malware Intelligence workflow stores local file-analysis cases and related records as JSON. MalwareBazaar is an optional hash-metadata provider. The optional Kali action normally invokes tools in the containerised `kali-static` service, with a local WSL fallback; it is not a connection to the separate Kali workspace.
 
 ## Detection and Analysis Workflow
 
@@ -128,16 +129,16 @@ Keep these capabilities distinct:
 
 - **Local static analysis:** bounded metadata and string inspection of a local file; no execution, extraction, or sample upload.
 - **MalwareBazaar:** optional hash-based provider metadata only; no sample upload or download. A provider result is not a verdict.
-- **Kali WSL inspection:** an optional API action using an allowlisted tool set through the local `wsl.exe -d kali-linux` distribution. It is environment-dependent, network-connected, and not a sandbox. The separate Kali VM/workspace and its connectivity have not been verified. YARA runs only if `KALI_YARA_RULES_DIR` points to reviewed rules; none are bundled.
+- **Kali static inspection:** an optional API action using an allowlisted tool set in the containerised `kali-static` service, with a local `wsl.exe -d kali-linux` fallback. It is environment-dependent and not a sandbox. The separate Kali VM/workspace and its connectivity have not been verified. YARA runs only if `KALI_YARA_RULES_DIR` points to reviewed rules; none are bundled.
 
-The repository does not include the sample or raw evidence described in the static-analysis report. That report records that the sample was not executed and that no suitable local YARA ruleset was identified, so a YARA scan was not run at collection time. YARA scanning is available only when an operator configures a reviewed local rule directory with `KALI_YARA_RULES_DIR`; no rules are bundled. The historical evidence remains a source-side record; a fresh local Kali WSL check against a new synthetic fixture was performed on 2026-12-03, as recorded in the [Final Technical Report](reports/FINAL_TECHNICAL_REPORT_2026-12-03.md).
+The repository does not include the sample or raw evidence described in the static-analysis report. That report records that the sample was not executed and that no suitable local YARA ruleset was identified, so a YARA scan was not run at collection time. YARA scanning is available only when an operator configures a reviewed local rule directory with `KALI_YARA_RULES_DIR`; no rules are bundled. The historical evidence remains a source-side record; a fresh local Kali static-inspection check against a new synthetic fixture was performed on 2026-12-03, as recorded in the [Final Technical Report](reports/FINAL_TECHNICAL_REPORT_2026-12-03.md).
 
 ## Technology Stack
 
 - **Network analysis:** Zeek, Suricata, and Python adapters and project-rule scripts.
 - **API:** FastAPI, Pydantic, Uvicorn, and local JSON-based data stores.
 - **Dashboard:** Flutter and Dart, including the `http` and `material_ui` packages.
-- **Static file analysis:** project Python parser; optional local Kali WSL utilities as listed in the implementation.
+- **Static file analysis:** project Python parser; optional containerised Kali utilities (with a local WSL fallback) as listed in the implementation.
 - **Testing:** pytest for Python and Flutter's test framework for Dart/Flutter.
 - **Supporting investigations:** TShark and RITA are used in separate documented workflows, not as components of the unified pipeline.
 
@@ -145,12 +146,19 @@ The repository does not include the sample or raw evidence described in the stat
 
 ```text
 api/                 FastAPI routes, local analysis, telemetry, and helpers
+config/suricata/     Suricata configuration used by the containerised pipeline
 docs/                Architecture, workflows, API, demo, and analysis guidance
 frontend/            Flutter Web application and tests
+kali-static/         Containerised Kali static-inspection service
+ops/                 Docker backup, restore-test, and optional RITA helpers
+pipeline/            Offline pipeline container image and entrypoint
 reports/             Coverage matrix, incident reports, audit, and evidence reports
+rules/               Local Suricata rules mount (bundle not committed)
 schemas/             JSON schemas for supported analysis records
 scripts/             Offline pipeline, adapters, project rules, and local CLI
 tests/               Python API, parser, adapter, and pipeline tests
+compose.yaml         Default API, dashboard, pipeline, and Kali services
+compose.rita.yaml    Optional RITA + MongoDB stack
 ```
 
 Raw PCAPs, Zeek/Suricata logs, samples, private analysis stores, credentials, and runtime outputs are local evidence, not source deliverables. Review files individually before publication; do not assume every workspace artifact is safe to publish.
@@ -159,10 +167,10 @@ Raw PCAPs, Zeek/Suricata logs, samples, private analysis stores, credentials, an
 
 ### Prerequisites
 
-- Python 3.10 or later.
+- Python 3.12 or later (tested on 3.12 and 3.14; the Docker API image uses 3.12).
 - Zeek and Suricata on `PATH` for a full pipeline run.
 - A usable Suricata configuration and rules file. The pipeline defaults are `/etc/suricata/suricata.yaml` and `/var/lib/suricata/rules/suricata.rules`; CLI arguments can override them.
-- Python dependencies from `requirements-dev.txt` for API and test use.
+- Python dependencies from `requirements-dev.lock.txt` for API and test use. `requirements-dev.txt` declares the inputs; regenerate the lock after a reviewed change.
 - Flutter and a compatible Dart SDK for the dashboard. The repository's `frontend/pubspec.yaml` specifies Dart `^3.14.0`.
 
 ### Python environment
@@ -178,7 +186,7 @@ source .venv/bin/activate
 ```
 
 ```bash
-python -m pip install -r requirements-dev.txt
+python -m pip install -r requirements-dev.lock.txt
 ```
 
 ### Flutter dependencies and checks
@@ -208,12 +216,125 @@ Use a Flutter SDK supported by the environment. A Windows-mounted SDK launcher m
 | `MALWARE_ANALYSIS_STORE_PATH` | Local JSON case store used by Malware Intelligence routes. Keep it outside Git. |
 | `MALWAREBAZAAR_AUTH_KEY` | Optional backend-only credential for MalwareBazaar hash metadata. |
 | `MALWAREBAZAAR_ENV_FILE` | Optional protected file containing the provider key; otherwise the backend checks ignored `config/api.env`. |
-| `KALI_STATIC_ANALYSIS_ROOT` | Optional root for the local WSL inspection action; requests provide a relative path. |
-| `KALI_STATIC_WORKDIR` | Optional working directory for the WSL tool invocation. |
+| `KALI_STATIC_ANALYSIS_ROOT` | Optional root for the static-inspection action; requests provide a relative path. |
+| `KALI_STATIC_WORKDIR` | Optional working directory for the WSL fallback tool invocation. |
+| `KALI_STATIC_SERVICE_URL` | Internal URL of the containerised Kali service (for example `http://kali-static:9000`). |
+| `KALI_SERVICE_PORT` | Port the containerised Kali service listens on (default `9000`). |
 
 The pipeline also accepts `--zeek-bin`, `--suricata-bin`, `--suricata-config`, `--suricata-rules`, and optional `--iocs` arguments. The IOC input is local JSON; it is not downloaded or queried over a network.
 
-The Kali API action requires an environment where `wsl.exe` can invoke a distribution named `kali-linux` and where the configured file path is accessible. This does not imply SSH connectivity to a separate Kali workspace.
+The Kali API action uses the containerised `kali-static` service by default. Set
+`KALI_STATIC_SERVICE_URL` to that service's internal URL. If the variable is
+unset, the backend falls back to a local `wsl.exe -d kali-linux` invocation; the
+fallback is environment-dependent and does not imply SSH connectivity to a
+separate Kali workspace. The response keeps the `kali_wsl` key for Flutter
+compatibility even when the container backend produced the result.
+
+### Docker deployment
+
+The verified local deployment runs the API, dashboard, pipeline, and Kali
+static-inspection service with Docker Compose. It is separate from the Git
+checkout: runtime data, builds, and credentials stay outside version control.
+
+Prerequisites: Docker Engine or Docker Desktop with Compose v2, plus ports
+`8000` and `8080` free on loopback. Prepare the local runtime paths that
+`compose.yaml` mounts; they are local evidence or build output and are not
+committed:
+
+| Path | How to populate it |
+|---|---|
+| `data/runtime/alerts.json` | Run the offline pipeline and publish, or restore a verified backup (see [`RUNBOOK.md`](RUNBOOK.md)). |
+| `data/demo/` | Malware Intelligence store and harmless samples (see `RUNBOOK.md`). |
+| `data/pcaps/`, `data/analysis/` | Pipeline input captures and run output directories. |
+| `config/suricata/` | Shipped in this repository. |
+| `rules/suricata.rules` | Suricata rule bundle; not committed. Place an authorized bundle there or change the volume in `compose.yaml`. |
+| `dashboard-web/` | Flutter Web release: `cd frontend && flutter build web --release --dart-define=API_BASE_URL=http://127.0.0.1:8000 && cp -a build/web ../dashboard-web`. |
+
+An empty mount directory does not stop the stack from starting, but the API
+reports degraded health and the dashboard has no page to serve.
+
+To run an isolated release candidate next to an existing deployment, add
+`compose.rc.yaml`, which uses `:rc` image tags, `-rc` container names, ports
+`18100`/`18081`, and separate networks:
+
+```bash
+docker compose -p netsentry-rc -f compose.yaml -f compose.rc.yaml up -d
+```
+
+Base-image pinning and apt reproducibility are documented in
+[`docs/docker-reproducibility.md`](docs/docker-reproducibility.md).
+
+Create the ignored environment file and add only the optional provider key:
+
+```bash
+cp config/api.env.example config/api.env
+chmod 600 config/api.env
+stat -c '%a %n' config/api.env
+```
+
+On a Windows drive mounted through DrvFs, `chmod` may leave the reported mode
+at `777` unless metadata is enabled. In that case the file is protected by the
+Windows ACLs, not the POSIX mode: keep it out of shared folders, never commit
+it, and keep backups private. On a native Linux filesystem, confirm the mode is
+`600`.
+
+Build and start the default stack:
+
+```bash
+docker compose build
+docker compose up -d
+docker compose ps
+```
+
+Verify the API and dashboard:
+
+```bash
+curl -fsS http://127.0.0.1:8000/health
+curl -fsS http://127.0.0.1:8000/api/stats
+curl -fsS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8080/
+```
+
+The API is published only on `127.0.0.1:8000`; the dashboard is published only
+on `127.0.0.1:8080`. The `kali-static` service has no published ports, runs on
+the internal `analysis` network, uses a read-only root filesystem, drops all
+capabilities, and sets `no-new-privileges`. Do not broaden those settings
+without a separate security review.
+
+The API container runs as UID 10001. On DrvFs mounts this is transparent; on a
+Linux host make the analysis-store directory writable by that UID (for example
+`chown -R 10001:10001 data/demo`) or the API cannot persist case data.
+
+Follow API logs with `docker compose logs -f api`. Stop the stack with
+`docker compose down`. Do not add `-v`; it would remove named volumes. The
+`pipeline` service is behind the `tools` profile:
+
+```bash
+docker compose --profile tools run --rm --no-deps pipeline help
+```
+
+The optional RITA + MongoDB stack is separate and is not started by default:
+
+```bash
+bash ops/rita.sh up
+bash ops/rita.sh status
+bash ops/rita.sh down
+```
+
+Back up project files and images with `bash ops/backup.sh`, run from the
+deployment root or with `NETSENTRY_ROOT` pointing at it. Verify and restore a
+backup into a separate directory with
+`bash ops/restore-test.sh backups/netsentry-backup-<UTC>`; the restore test uses
+alternate ports and does not replace the running stack. See
+[`RUNBOOK.md`](RUNBOOK.md) for the full operations detail.
+
+The source includes `GET /api/alerts/{alert_id}/triage`, an additive
+evidence-backed triage view. A deployment built before that commit does not
+serve it until the API image is rebuilt; check the running service rather than
+assuming it is live:
+
+```bash
+curl -fsS http://127.0.0.1:8000/api/alerts/alert-000001/triage
+```
 
 ## Usage
 
@@ -257,14 +378,18 @@ dataset.
 
 ### Start the verified local demo
 
-For the graduation demonstration, use the launcher from a fresh terminal:
+The Docker Compose stack described above is the verified deployment. The
+launcher below remains an alternative for a clean checkout that runs the API
+and dashboard directly without containers.
+
+For the local demonstration, use the launcher from a fresh terminal:
 
 ```bash
 ./scripts/start_demo.sh
 ```
 
 It verifies the 155-alert dataset hash, refuses to replace unrelated
-listeners, warms the optional Kali WSL distribution, starts the API on
+listeners, warms the optional Kali backend, starts the API on
 `127.0.0.1:8131`, serves the verified Flutter release on `127.0.0.1:8132`,
 and records logs/PIDs under `~/soc-dashboard-run/`. Stop only those services
 with `./scripts/stop_demo.sh`.
@@ -279,6 +404,10 @@ The manual commands below remain supported for a clean checkout or a different
 dataset.
 
 ### Start the API
+
+The host-process commands in this section use the same loopback ports as the
+Docker stack. Stop the containers first, or choose different ports, and never
+stop a service you did not start.
 
 From the repository root, point the API at the run output and a private case store:
 
@@ -352,9 +481,10 @@ captures are present, alert filtering, sorting, pagination, details,
 network-analysis summaries, and CSV export. If Malware Intelligence is shown,
 use cases actually present in the configured local store and label static
 results as descriptive evidence. Present provider metadata only if the current
-request succeeds. Demonstrate the optional Kali WSL action only after checking
-its configured root, file hash, distribution, and tools; do not imply that it
-connects to the separate Kali workspace.
+request succeeds. Demonstrate the optional Kali static-inspection action only
+after checking its configured root, file hash, backend service or distribution,
+and tools; do not imply that it connects to the separate Kali workspace or that
+it is an isolated sandbox.
 
 The repository does not contain the Kali sample or its raw analysis evidence.
 The static-analysis walkthrough therefore depends on evidence retained outside
@@ -362,8 +492,8 @@ this repository. For the live demo, the launcher configures a separate
 demonstration store containing one clearly labelled synthetic ELF case in the
 launcher's `NETSENTRY_DEMO_DATA` directory; that data is outside Git. The
 [technical report](reports/FINAL_TECHNICAL_REPORT_2026-12-03.md) records the
-exact local path, the fresh Kali WSL verification, and the historical evidence
-limits.
+exact local path, the fresh Kali static-inspection verification, and the
+historical evidence limits.
 
 ## Documentation
 
@@ -395,7 +525,7 @@ The static-analysis report and inventory describe a synthetic ELF and evidence r
 - The API has no authentication. Bind it to loopback (`127.0.0.1`) and do not expose it to a LAN or public network. CORS is not an access-control mechanism.
 - Keep private stores, provider credentials, PCAPs, raw logs, samples, and generated results outside the repository.
 - Never execute suspicious files. The project's static parsers and optional inspection path do not provide a sandbox.
-- Kali WSL has network access; do not treat it as isolated malware-detonation infrastructure.
+- The containerised Kali service is a bounded static-inspection worker, not an isolated malware-detonation sandbox. The legacy Kali WSL fallback has network access; do not treat either backend as proof of safe sample handling.
 - The Kali-static endpoint constrains paths and checks input size/hash. Do not broaden its tool allowlist or accept arbitrary paths/commands without a separate security review.
 - Treat alerts, static indicators, heuristic associations, and provider results as evidence to assess—not as confirmed compromise or attribution.
 
@@ -409,7 +539,7 @@ The static-analysis report and inventory describe a synthetic ELF and evidence r
 - Project rules are heuristics and require validation against representative benign and suspicious data.
 - The local static parser is limited in scope and is not a comprehensive malware-analysis engine.
 - There is no dynamic analysis, sandbox execution, automated response, or automated malware verdict.
-- The optional Kali WSL route was validated locally on 2026-12-03 with the installed `kali-linux` distribution; it is environment-dependent and has not been validated against the separate Kali workspace or over SSH.
+- The containerised Kali static-inspection service was validated locally on 2026-12-03 with a synthetic benign ELF; `capa`, YARA rules, and refreshed ClamAV signatures remain unavailable by design. The optional `kali-linux` WSL fallback is environment-dependent and has not been validated against the separate Kali workspace or over SSH.
 - The unauthenticated API is suitable only for controlled local use.
 
 ### Potential future work

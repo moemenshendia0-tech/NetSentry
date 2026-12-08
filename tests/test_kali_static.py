@@ -1,4 +1,7 @@
 import hashlib
+import io
+import json
+import urllib.error
 
 import pytest
 from fastapi.testclient import TestClient
@@ -187,6 +190,103 @@ def test_yara_reports_not_run_without_rules_and_survives_invalid_config(tmp_path
     assert result["tools"]["yara"]["status"] == "unavailable"
     assert "unavailable or invalid" in result["tools"]["yara"]["output"]
     assert result["status"] == "partial"
+
+
+class _StubServiceResponse:
+    def __init__(self, payload: bytes):
+        self._payload = payload
+
+    def read(self, _limit):
+        return self._payload
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_exc):
+        return False
+
+
+def _stub_service_payload(digest):
+    return {
+        "status": "partial",
+        "sample_sha256_before": digest,
+        "sample_sha256_after": digest,
+        "tools": {"file": {"status": "complete", "output": "synthetic tool output"}},
+        "tool_versions": {"file": {"status": "available", "output": "file 5.0"}},
+        "limitations": ["Synthetic test only; no verdict."],
+        "execution_policy": {"sample_execution": "prohibited and not performed"},
+    }
+
+
+def _service_fixture(tmp_path, monkeypatch):
+    root = tmp_path / "samples"
+    root.mkdir()
+    sample = root / "fixture.bin"
+    sample.write_bytes(b"HARMLESS SYNTHETIC STATIC FIXTURE")
+    digest = hashlib.sha256(sample.read_bytes()).hexdigest()
+    monkeypatch.setenv("KALI_STATIC_ANALYSIS_ROOT", str(root))
+    monkeypatch.setenv("KALI_STATIC_SERVICE_URL", "http://kali-static:9000/")
+    return digest
+
+
+def test_service_backend_is_used_when_configured(tmp_path, monkeypatch):
+    digest = _service_fixture(tmp_path, monkeypatch)
+    monkeypatch.setattr(kali_static.shutil, "which", lambda _: pytest.fail("WSL must not be used when the service is configured"))
+    requests = []
+
+    def fake_urlopen(request, timeout):
+        requests.append((request.full_url, timeout, request.data))
+        return _StubServiceResponse(json.dumps(_stub_service_payload(digest)).encode())
+
+    monkeypatch.setattr(kali_static.urllib.request, "urlopen", fake_urlopen)
+    result = kali_static.inspect_sample("fixture.bin", digest)
+
+    assert result == _stub_service_payload(digest)
+    assert requests[0][0] == "http://kali-static:9000/inspect"
+    assert requests[0][1] == kali_static.SERVICE_TIMEOUT_SECONDS
+    assert json.loads(requests[0][2]) == {"relative_path": "fixture.bin", "expected_sha256": digest}
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"status": "complete"},
+        {
+            "status": "complete",
+            "sample_sha256_before": "f" * 64,
+            "sample_sha256_after": "f" * 64,
+            "tools": {},
+            "tool_versions": {},
+            "limitations": [],
+        },
+    ],
+)
+def test_service_backend_rejects_invalid_response(tmp_path, monkeypatch, payload):
+    digest = _service_fixture(tmp_path, monkeypatch)
+    monkeypatch.setattr(
+        kali_static.urllib.request,
+        "urlopen",
+        lambda request, timeout: _StubServiceResponse(json.dumps(payload).encode()),
+    )
+
+    with pytest.raises(kali_static.KaliStaticError) as caught:
+        kali_static.inspect_sample("fixture.bin", digest)
+    assert caught.value.code == "kali_service_invalid_response"
+    assert caught.value.status_code == 502
+
+
+def test_service_backend_maps_service_errors(tmp_path, monkeypatch):
+    digest = _service_fixture(tmp_path, monkeypatch)
+    body = json.dumps({"error": {"code": "sample_hash_mismatch", "message": "The selected file does not match the analysis record"}}).encode()
+
+    def fake_urlopen(request, timeout):
+        raise urllib.error.HTTPError(request.full_url, 409, "Conflict", {}, io.BytesIO(body))
+
+    monkeypatch.setattr(kali_static.urllib.request, "urlopen", fake_urlopen)
+    with pytest.raises(kali_static.KaliStaticError) as caught:
+        kali_static.inspect_sample("fixture.bin", digest)
+    assert caught.value.code == "sample_hash_mismatch"
+    assert caught.value.status_code == 409
 
 
 def test_analysis_endpoint_persists_kali_results_without_path_or_verdict(tmp_path, monkeypatch):

@@ -1,0 +1,115 @@
+# Deployment stack for the NetSentry host. The container names, image tags, and
+# loopback ports below are the ones used by the running deployment, so do not
+# run this file on a host that already runs NetSentry. For an isolated stack use:
+#   docker compose -p netsentry-rc -f compose.yaml -f compose.rc.yaml ...
+services:
+  api:
+    build:
+      context: .
+      dockerfile: api/Dockerfile
+    image: netsentry-api:latest
+    container_name: netsentry-api
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    env_file:
+      - ./config/api.env
+    environment:
+      UNIFIED_ALERTS_PATH: /runtime/alerts.json
+      MALWARE_ANALYSIS_STORE_PATH: /data/analyses.json
+      KALI_STATIC_ANALYSIS_ROOT: /data/samples
+      KALI_STATIC_SERVICE_URL: http://kali-static:9000
+    ports:
+      - "127.0.0.1:8000:8000"
+    volumes:
+      - ./data/runtime:/runtime:ro
+      - ./data/demo:/data
+    networks:
+      - netsentry
+      - analysis
+    depends_on:
+      kali-static:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3).status == 200 else 1)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+
+  dashboard:
+    image: nginx:alpine@sha256:7fc0fb4af7bf006aeb31aea88069976060f8f0a0a86b667126742cc17f4e31ae
+    container_name: netsentry-dashboard
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    ports:
+      - "127.0.0.1:8080:80"
+    volumes:
+      - ./dashboard-web:/usr/share/nginx/html:ro
+    depends_on:
+      api:
+        condition: service_healthy
+    networks:
+      - netsentry
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+  pipeline:
+    build:
+      context: .
+      dockerfile: pipeline/Dockerfile
+    image: netsentry-pipeline:latest
+    container_name: netsentry-pipeline
+    profiles: ["tools"]
+    restart: "no"
+    environment:
+      TZ: UTC
+    volumes:
+      - ./data/pcaps:/pcaps:ro
+      - ./data/analysis:/analysis
+      - ./data/runtime:/runtime
+      - ./config/suricata:/etc/suricata:ro
+      - ./rules:/var/lib/suricata/rules:ro
+    networks:
+      - netsentry
+
+  kali-static:
+    build:
+      context: ./kali-static
+    image: netsentry-kali-static:latest
+    container_name: netsentry-kali-static
+    restart: unless-stopped
+    environment:
+      KALI_STATIC_ANALYSIS_ROOT: /samples
+      KALI_SERVICE_PORT: "9000"
+      HOME: /tmp
+      TMPDIR: /tmp
+    volumes:
+      - ./data/demo/samples:/samples:ro
+    networks:
+      - analysis
+    read_only: true
+    tmpfs:
+      - /tmp:rw,nosuid,size=64m
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:9000/health', timeout=3).status == 200 else 1)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+
+networks:
+  netsentry:
+    driver: bridge
+  analysis:
+    driver: bridge
+    internal: true

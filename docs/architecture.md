@@ -41,18 +41,23 @@ RITA is not part of this path. A RITA 4.8.2 offline result is preserved separate
 - **Static candidate association:** Exact normalized equality between an `unverified_static_candidate` and an allowlisted DNS, connection, HTTP, or TLS field is returned separately as `indicator_matches`. Both evidence references are retained. It is a heuristic indicator association; it does not prove the file generated the traffic or establish same-host, temporal, process, causality, or compromise relationships.
 - **Evidence and attribution:** Returned references identify the source records that were compared. This supports review of the observed values; it does not by itself confirm a relationship between the events. Confirmed process attribution requires independent host/process evidence, which is not represented in the current correlation schema. Timestamp proximity alone is not used.
 
-The Kali WSL endpoint uses an operator-configured root and a fixed tool
-allowlist through the local `wsl.exe -d kali-linux` invocation; it does not use
-SSH or automatically connect a separate Kali workspace. The integration was
-verified locally on 2026-12-03 against the installed `kali-linux` WSL
-distribution with a synthetic benign ELF: allowlisted tools such as readelf,
-file, strings, and objdump completed, while YARA reported `not_run` (no reviewed
-rule set), ClamAV was unavailable (no signature database), and capa was
-unavailable (not installed). Kali WSL has network access and is not isolated;
-the separate Kali workspace and SSH connectivity were not verified. An API
-route is not evidence of a malware sandbox, and a partial tool result is
-reported as partial rather than a completed analysis.
+The Kali static-inspection endpoint uses an operator-configured root and a
+fixed tool allowlist. The default backend is the containerised `kali-static`
+service reached over the internal `analysis` Docker network through
+`KALI_STATIC_SERVICE_URL`; the service has no published ports, a read-only root
+filesystem, no Linux capabilities, and `no-new-privileges`. When that variable
+is unset, the API falls back to a local `wsl.exe -d kali-linux` invocation. It
+does not use SSH or automatically connect a separate Kali workspace. The
+integration was verified locally on 2026-12-03 with a synthetic benign ELF:
+allowlisted tools such as readelf, file, strings, and objdump completed, while
+YARA reported `not_run` (no reviewed rule set), ClamAV was unavailable (no
+signature database), and capa was unavailable (not installed). The WSL fallback
+has network access and is not isolated; the separate Kali workspace and SSH
+connectivity were not verified. An API route is not evidence of a malware
+sandbox, and a partial tool result is reported as partial rather than a
+completed analysis. The response retains the `kali_wsl` key for Flutter
+compatibility regardless of which backend produced it.
 
 ## Malware lab readiness boundary
 
-The local static-analysis CLI is an offline metadata parser and is not controlled by the API. Any operator-managed VirtualBox guest is separate from the integrated Kali WSL static-inspection route and is not represented as an analysis worker or sandbox. Guest tool inventory and no-egress isolation have not been verified; do not introduce samples into such a guest until both are verified.
+The local static-analysis CLI is an offline metadata parser and is not controlled by the API. Any operator-managed VirtualBox guest is separate from the integrated containerised/WSL Kali static-inspection route and is not represented as an analysis worker or sandbox. Guest tool inventory and no-egress isolation have not been verified; do not introduce samples into such a guest until both are verified.

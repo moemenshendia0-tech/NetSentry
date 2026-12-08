@@ -1,13 +1,17 @@
-"""Bounded read-only static inspection through the installed Kali WSL distro.
+"""Bounded read-only static inspection through a dedicated Kali container.
 
-This module accepts only a path relative to an operator-configured root and
-invokes a fixed allowlist through ``wsl.exe`` without a shell. Kali WSL is
-network-connected and is not a sandbox. No tool extracts or executes samples.
+The preferred backend is the internal ``kali-static`` Docker service
+(``KALI_STATIC_SERVICE_URL``). The legacy ``wsl.exe -d kali-linux`` path is
+retained as a host-side fallback when the service URL is not configured.
+Either way, this module accepts only a path relative to an operator-configured
+root and invokes a fixed allowlist without a shell. No tool extracts or
+executes samples.
 """
 
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import re
 import selectors
@@ -15,11 +19,18 @@ import shutil
 import stat
 import subprocess
 import time
+import urllib.error
+import urllib.request
 from pathlib import Path, PurePosixPath
 from typing import Any
 
 MAX_SAMPLE_BYTES = 64 * 1024 * 1024
 MAX_TOOL_OUTPUT_BYTES = 24 * 1024
+MAX_SERVICE_RESPONSE_BYTES = 4 * 1024 * 1024
+# The service runs at most 10 tools twice (version + inspection), each bounded
+# by a 15 s host deadline, so 300 s covers its worst case. A typical inspection
+# of the demo fixture completes in about 20 s.
+SERVICE_TIMEOUT_SECONDS = 300
 TOOL_TIMEOUT_SECONDS = 12
 HOST_TIMEOUT_SECONDS = TOOL_TIMEOUT_SECONDS + 3
 SHA256_RE = re.compile(r"^[a-f0-9]{64}$")
@@ -244,6 +255,90 @@ def _run(executable: str, args: tuple[str, ...], sample_path: str | None = None)
     }
 
 
+def _service_url() -> str | None:
+    raw = os.environ.get("KALI_STATIC_SERVICE_URL", "").strip()
+    if not raw:
+        return None
+    if not raw.startswith(("http://", "https://")):
+        raise KaliStaticError(
+            "kali_service_invalid",
+            "Kali static-analysis service URL is invalid",
+            503,
+        )
+    return raw.rstrip("/")
+
+
+def _service_error(raw: bytes) -> tuple[str, str]:
+    try:
+        payload = json.loads(raw)
+        error = payload.get("error") if isinstance(payload, dict) else None
+        code = str(error.get("code")) if isinstance(error, dict) else ""
+        message = str(error.get("message")) if isinstance(error, dict) else ""
+    except (json.JSONDecodeError, UnicodeDecodeError, AttributeError):
+        code, message = "", ""
+    if not re.fullmatch(r"[a-z0-9_]{1,64}", code):
+        code = "kali_service_error"
+    return code, (message or "Kali static-analysis service request failed")[:300]
+
+
+def _inspect_via_service(base_url: str, relative_path: str, expected_sha256: str) -> dict[str, Any]:
+    body = json.dumps(
+        {"relative_path": relative_path, "expected_sha256": expected_sha256},
+        separators=(",", ":"),
+    ).encode("utf-8")
+    request = urllib.request.Request(
+        f"{base_url}/inspect",
+        data=body,
+        method="POST",
+        headers={"Content-Type": "application/json", "Accept": "application/json"},
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=SERVICE_TIMEOUT_SECONDS) as response:
+            raw = response.read(MAX_SERVICE_RESPONSE_BYTES + 1)
+    except urllib.error.HTTPError as exc:
+        raw = exc.read(MAX_SERVICE_RESPONSE_BYTES + 1)
+        code, message = _service_error(raw)
+        status = exc.code if 400 <= exc.code <= 599 else 502
+        raise KaliStaticError(code, message, status) from exc
+    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        raise KaliStaticError(
+            "kali_service_unavailable",
+            "Kali static-analysis service is unavailable",
+            503,
+        ) from exc
+    if len(raw) > MAX_SERVICE_RESPONSE_BYTES:
+        raise KaliStaticError(
+            "kali_service_invalid_response",
+            "Kali static-analysis service response is too large",
+            502,
+        )
+    try:
+        payload = json.loads(raw)
+    except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+        raise KaliStaticError(
+            "kali_service_invalid_response",
+            "Kali static-analysis service returned an invalid response",
+            502,
+        ) from exc
+    if (
+        not isinstance(payload, dict)
+        or payload.get("status") not in {"complete", "partial"}
+        or not isinstance(payload.get("tools"), dict)
+        or not isinstance(payload.get("tool_versions"), dict)
+        or not isinstance(payload.get("limitations"), list)
+        # The service must report the same sample hash it inspected, so a
+        # mismatched or replayed response cannot be presented as this sample.
+        or payload.get("sample_sha256_before") != expected_sha256
+        or payload.get("sample_sha256_after") != expected_sha256
+    ):
+        raise KaliStaticError(
+            "kali_service_invalid_response",
+            "Kali static-analysis service returned an invalid response",
+            502,
+        )
+    return payload
+
+
 def inspect_sample(relative_path: str, expected_sha256: str) -> dict[str, Any]:
     """Run allowlisted metadata tools and verify the input remains unchanged."""
     if not SHA256_RE.fullmatch(expected_sha256):
@@ -252,6 +347,10 @@ def inspect_sample(relative_path: str, expected_sha256: str) -> dict[str, Any]:
     before = _hash_file(path)
     if before != expected_sha256:
         raise KaliStaticError("sample_hash_mismatch", "The selected file does not match the analysis record", 409)
+
+    service = _service_url()
+    if service is not None:
+        return _inspect_via_service(service, relative_path, before)
 
     wsl = shutil.which("wsl.exe")
     if not wsl:

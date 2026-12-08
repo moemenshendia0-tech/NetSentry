@@ -542,8 +542,15 @@ def run_kali_static_analysis(analysis_id: str, payload: KaliStaticRequest):
     }
     static_analysis["results"]["kali_wsl"] = result
     static_analysis["status"] = "complete" if result["status"] == "complete" else "partial"
+    # Replace limitations from any previous backend run instead of accumulating
+    # them, so a stale host-WSL limitation cannot survive a container re-run.
+    retained_limitations = [
+        limitation
+        for limitation in static_analysis.get("limitations", [])
+        if not limitation.startswith("Kali WSL")
+    ]
     static_analysis["limitations"] = list(dict.fromkeys(
-        [*static_analysis.get("limitations", []), *result["limitations"]]
+        [*retained_limitations, *result["limitations"]]
     ))
     record["static_analysis"] = static_analysis
     store.save(records)

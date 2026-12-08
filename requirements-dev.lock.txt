@@ -1,3 +1,7 @@
+# Fully pinned test environment used by CI.
+# Regenerate after a reviewed dependency change:
+#   python -m pip install -r requirements-dev.txt
+#   python -m pip freeze > requirements-dev.lock.txt
 annotated-doc==0.0.7
 annotated-types==0.8.0
 anyio==4.16.0

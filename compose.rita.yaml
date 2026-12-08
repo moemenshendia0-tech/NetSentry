@@ -1,0 +1,34 @@
+# Optional RITA/MongoDB analysis path.
+# Independent of the main compose.yaml and the offline PCAP pipeline.
+# Single-instance stack: do not start it while another NetSentry RITA stack
+# (for example the running deployment's) is up, because container names,
+# network names, and port 27017 are fixed.
+# MongoDB 4.4 matches the preserved dump's featureCompatibilityVersion and
+# RITA v4.8.2's driver. Data lives in a Docker named volume on the Docker
+# Desktop disk (D:), because WiredTiger cannot run on a Windows bind mount.
+name: netsentry-rita
+services:
+  mongo:
+    image: mongo:4.4@sha256:4be76f674fc4b27859816811b8baa3c51830eb1dbf4ca81a51e26b79edd662ef
+    container_name: netsentry-mongo
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:27017:27017"
+    volumes:
+      - mongo-data:/data/db
+    healthcheck:
+      test: ["CMD", "mongo", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    networks:
+      - netsentry-rita
+
+volumes:
+  mongo-data:
+    name: netsentry-rita-mongo-data
+
+networks:
+  netsentry-rita:
+    name: netsentry-rita
+    driver: bridge

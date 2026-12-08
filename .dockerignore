@@ -1,0 +1,38 @@
+# Keep Docker build contexts small and free of local evidence/runtime data.
+.git
+.gitignore
+.venv
+.pytest_cache
+**/__pycache__
+**/*.py[cod]
+
+# Local evidence, generated output, and large rule bundles
+data
+dashboard-web
+dashboard-web.pre_*
+backups
+rules
+frontend
+frontend-src
+docs
+reports
+evidence
+pcaps
+simulations
+wireshark
+zeek
+suricata
+rita
+tests
+kali-static
+ops
+
+# Never send credentials into a Docker build context
+config/api.env
+.env
+.env.*
+
+# Repository metadata not needed in the API/pipeline images
+*.md
+.dockerignore
+Dockerfile

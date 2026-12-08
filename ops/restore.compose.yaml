@@ -1,0 +1,83 @@
+# Restored stack on alternate ports, used only by ops/restore-test.sh.
+# It intentionally does not define the pipeline service: the restore test runs
+# the loaded pipeline image directly from the restored compose file first.
+# Run it through the script, which passes --project-directory; paths such as
+# ./config/api.env and ./data resolve against that directory, not against ops/.
+# Images use the :restore-test tags created by the script after docker load, so
+# the original :latest tags are never left pointing at backup images.
+services:
+  api:
+    image: netsentry-api:restore-test
+    container_name: netsentry-api-restore
+    restart: "no"
+    security_opt:
+      - no-new-privileges:true
+    env_file:
+      - ./config/api.env
+    environment:
+      UNIFIED_ALERTS_PATH: /runtime/alerts.json
+      MALWARE_ANALYSIS_STORE_PATH: /data/analyses.json
+      KALI_STATIC_ANALYSIS_ROOT: /data/samples
+      KALI_STATIC_SERVICE_URL: http://kali-static:9000
+    ports:
+      - "127.0.0.1:18000:8000"
+    volumes:
+      - ./data/runtime:/runtime:ro
+      - ./data/demo:/data
+    networks:
+      - netsentry-restore
+      - analysis-restore
+    depends_on:
+      kali-static:
+        condition: service_healthy
+
+  kali-static:
+    image: netsentry-kali-static:restore-test
+    container_name: netsentry-kali-static-restore
+    restart: "no"
+    environment:
+      KALI_STATIC_ANALYSIS_ROOT: /samples
+      KALI_SERVICE_PORT: "9000"
+      HOME: /tmp
+      TMPDIR: /tmp
+    volumes:
+      - ./data/demo/samples:/samples:ro
+    networks:
+      - analysis-restore
+    read_only: true
+    tmpfs:
+      - /tmp:rw,nosuid,size=64m
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:9000/health', timeout=3).status == 200 else 1)"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 10s
+
+  dashboard:
+    image: nginx:restore-test
+    container_name: netsentry-dashboard-restore
+    restart: "no"
+    security_opt:
+      - no-new-privileges:true
+    ports:
+      - "127.0.0.1:18080:80"
+    volumes:
+      - ./dashboard-web:/usr/share/nginx/html:ro
+    depends_on:
+      - api
+    networks:
+      - netsentry-restore
+
+networks:
+  netsentry-restore:
+    name: netsentry-restore
+    driver: bridge
+  analysis-restore:
+    name: netsentry-analysis-restore
+    driver: bridge
+    internal: true

@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../models/alert.dart';
+import '../models/alert_triage.dart';
 import '../models/alerts_page.dart';
 import '../models/capture.dart';
 import '../models/dashboard_stats.dart';
@@ -330,6 +331,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
           alert.alertId,
           captureId: _selectedCaptureId,
         ),
+        loadTriage: () => widget.apiClient.getAlertTriage(
+          alert.alertId,
+          captureId: _selectedCaptureId,
+        ),
       ),
     );
   }
@@ -534,7 +539,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
                           DropdownMenuItem<String>(
                             value: '',
                             child: Text(
-                              'All captures · ${inventory.totalAlerts} alerts',
+                              inventory.captures.length == 1
+                                  ? '${inventory.captures.first.displayName} · ${inventory.totalAlerts} alerts'
+                                  : 'All captures · ${inventory.totalAlerts} alerts',
                               overflow: TextOverflow.ellipsis,
                             ),
                           ),
@@ -3349,9 +3356,11 @@ class AlertDetailsDialog extends StatefulWidget {
     super.key,
     required this.alert,
     required this.loadDetails,
+    required this.loadTriage,
   });
   final Alert alert;
   final Future<Alert> Function() loadDetails;
+  final Future<AlertTriage> Function() loadTriage;
 
   @override
   State<AlertDetailsDialog> createState() => _AlertDetailsDialogState();
@@ -3359,11 +3368,36 @@ class AlertDetailsDialog extends StatefulWidget {
 
 class _AlertDetailsDialogState extends State<AlertDetailsDialog> {
   late Future<Alert> _details;
+  AlertTriage? _triage;
+  Object? _triageError;
+  bool _triageLoading = false;
 
   @override
   void initState() {
     super.initState();
     _details = widget.loadDetails();
+    _loadTriage();
+  }
+
+  // A single in-flight request: repeated taps cannot submit duplicates.
+  Future<void> _loadTriage() async {
+    if (_triageLoading) return;
+    _triageLoading = true;
+    try {
+      final value = await widget.loadTriage();
+      if (!mounted) return;
+      setState(() {
+        _triage = value;
+        _triageError = null;
+        _triageLoading = false;
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _triageError = error;
+        _triageLoading = false;
+      });
+    }
   }
 
   @override
@@ -3598,6 +3632,13 @@ class _AlertDetailsDialogState extends State<AlertDetailsDialog> {
                       ),
                     ),
                   ),
+                  const SizedBox(height: 16),
+                  _TriageSection(
+                    triage: _triage,
+                    error: _triageError,
+                    loading: _triageLoading,
+                    onRetry: () => setState(_loadTriage),
+                  ),
                   const SizedBox(height: 12),
                   const Text(
                     'Candidate alert for investigation; not proof of compromise.',
@@ -3789,6 +3830,194 @@ class _AlertDetailsDialogState extends State<AlertDetailsDialog> {
         const SnackBar(content: Text('Copy is unavailable in this browser.')),
       );
     }
+  }
+}
+
+class _TriageSection extends StatelessWidget {
+  const _TriageSection({
+    required this.triage,
+    required this.error,
+    required this.loading,
+    required this.onRetry,
+  });
+
+  final AlertTriage? triage;
+  final Object? error;
+  final bool loading;
+  final VoidCallback onRetry;
+
+  @override
+  Widget build(BuildContext context) {
+    Widget body;
+    if (loading) {
+      body = const Padding(
+        padding: EdgeInsets.symmetric(vertical: 12),
+        child: SizedBox(
+          height: 18,
+          width: 18,
+          child: CircularProgressIndicator(strokeWidth: 2),
+        ),
+      );
+    } else if (error != null) {
+      final status = error is ApiException
+          ? (error as ApiException).statusCode
+          : null;
+      final message = status == 404
+          ? 'Triage is not available for this alert.'
+          : 'Could not load triage. '
+                    '${error is ApiException ? (error as ApiException).message : ''}'
+                .trim();
+      body = _InlineError(message: message, onRetry: onRetry);
+    } else if (triage != null) {
+      body = _TriageBody(triage: triage!);
+    } else {
+      body = const SizedBox.shrink();
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Text(
+          'Evidence-backed triage',
+          style: TextStyle(fontWeight: FontWeight.w700),
+        ),
+        const SizedBox(height: 4),
+        const Text(
+          'Deterministic summary of fields already present in this alert. It is not a verdict.',
+          style: TextStyle(color: SocColors.textSecondary, fontSize: 11),
+        ),
+        const SizedBox(height: 8),
+        body,
+      ],
+    );
+  }
+}
+
+class _TriageBody extends StatelessWidget {
+  const _TriageBody({required this.triage});
+
+  final AlertTriage triage;
+
+  Widget _bullet(String text, {Color color = SocColors.textPrimary}) => Padding(
+    padding: const EdgeInsets.only(bottom: 2),
+    child: Text('• $text', style: TextStyle(fontSize: 11, color: color)),
+  );
+
+  @override
+  Widget build(BuildContext context) => Container(
+    width: double.infinity,
+    padding: const EdgeInsets.all(12),
+    decoration: BoxDecoration(
+      color: SocColors.secondary,
+      borderRadius: BorderRadius.circular(10),
+      border: Border.all(color: SocColors.border),
+    ),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            _TriageChip(label: triage.riskPriority.toUpperCase()),
+            if (triage.priorityGuidance.isNotEmpty)
+              Text(
+                triage.priorityGuidance,
+                style: const TextStyle(fontSize: 12),
+              ),
+          ],
+        ),
+        if (triage.assessment.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          Text(
+            triage.assessment,
+            style: const TextStyle(
+              color: SocColors.textSecondary,
+              fontSize: 11,
+            ),
+          ),
+        ],
+        if (triage.observedFacts.isNotEmpty) ...[
+          const SizedBox(height: 10),
+          const Text(
+            'Observed facts',
+            style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12),
+          ),
+          const SizedBox(height: 4),
+          ...triage.observedFacts.map(
+            (fact) => Padding(
+              padding: const EdgeInsets.only(bottom: 2),
+              child: Text(
+                '${fact.label}: ${fact.value}',
+                style: const TextStyle(fontSize: 11),
+              ),
+            ),
+          ),
+        ],
+        if (triage.missingContext.isNotEmpty) ...[
+          const SizedBox(height: 10),
+          const Text(
+            'Missing context',
+            style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12),
+          ),
+          const SizedBox(height: 4),
+          ...triage.missingContext.map(_bullet),
+        ],
+        if (triage.recommendedSteps.isNotEmpty) ...[
+          const SizedBox(height: 10),
+          const Text(
+            'Recommended review steps',
+            style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12),
+          ),
+          const SizedBox(height: 4),
+          ...triage.recommendedSteps.map(_bullet),
+        ],
+        if (triage.limitations.isNotEmpty) ...[
+          const SizedBox(height: 10),
+          const Text(
+            'Triage limitations',
+            style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12),
+          ),
+          const SizedBox(height: 4),
+          ...triage.limitations.map(
+            (item) => _bullet(item, color: SocColors.textSecondary),
+          ),
+        ],
+      ],
+    ),
+  );
+}
+
+class _TriageChip extends StatelessWidget {
+  const _TriageChip({required this.label});
+
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = switch (label.toLowerCase()) {
+      'critical' || 'high' => SocColors.critical,
+      'medium' => SocColors.medium,
+      'low' => SocColors.low,
+      _ => SocColors.textSecondary,
+    };
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.14),
+        borderRadius: BorderRadius.circular(6),
+        border: Border.all(color: color.withValues(alpha: 0.45)),
+      ),
+      child: Text(
+        label,
+        style: TextStyle(
+          color: color,
+          fontSize: 10,
+          fontWeight: FontWeight.w700,
+          letterSpacing: 0.6,
+        ),
+      ),
+    );
   }
 }
 

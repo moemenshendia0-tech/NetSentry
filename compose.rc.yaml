@@ -1,0 +1,42 @@
+# Isolated release-candidate override.
+#
+# Always combine it with the base files and a separate project name:
+#
+#   docker compose -p netsentry-rc -f compose.yaml -f compose.rc.yaml up -d
+#   docker compose -p netsentry-rc -f compose.yaml -f compose.rc.yaml down
+#
+# It changes image tags, container names, host ports, and network names so an
+# RC stack cannot collide with (or overwrite) a NetSentry deployment running on
+# the same host. The base compose.yaml keeps the deployment identifiers.
+#
+# !override is required: Compose appends sequence entries otherwise, which
+# would publish both the deployment ports and these ports. It requires Docker
+# Compose 2.24.4 or newer (the verified environment uses Compose v5.8.1).
+#
+# Bind mounts are still resolved against the project directory. Run this from
+# the repository worktree, and never pass --project-directory pointing at an
+# existing deployment, or the RC API would mount that deployment's data.
+name: netsentry-rc
+services:
+  api:
+    image: netsentry-api:rc
+    container_name: netsentry-api-rc
+    ports: !override
+      - "127.0.0.1:18100:8000"
+  dashboard:
+    container_name: netsentry-dashboard-rc
+    ports: !override
+      - "127.0.0.1:18081:80"
+  pipeline:
+    image: netsentry-pipeline:rc
+    container_name: netsentry-pipeline-rc
+  kali-static:
+    image: netsentry-kali-static:rc
+    container_name: netsentry-kali-static-rc
+
+# Explicit names keep the RC networks separate even if -p is forgotten.
+networks:
+  netsentry:
+    name: netsentry-rc_netsentry
+  analysis:
+    name: netsentry-rc_analysis

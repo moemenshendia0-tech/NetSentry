@@ -8,7 +8,7 @@ Do not download malware or datasets as part of this workflow. Do not use the bea
 
 ## Prerequisites
 
-- Python 3.11 or newer; API and test dependencies pinned by `requirements-dev.lock.txt`.
+- Python 3.12 or newer (tested on 3.12 and 3.14); API and test dependencies pinned by `requirements-dev.lock.txt`. The Docker API image installs `requirements-api.lock.txt` with `--no-deps`.
 - Zeek and Suricata installed separately. Provide their executable paths.
 - An authorized Suricata configuration and rules file; verify `file-store` is explicitly disabled before running.
 - Flutter 3.50.1 / Dart 3.14.0 or a compatible SDK for the Web UI.
@@ -26,6 +26,57 @@ python3 -m venv .venv
 python -m pip install -r requirements-dev.lock.txt
 python -m pytest -q
 ```
+
+## Containerised deployment (verified)
+
+The verified local deployment uses Docker Compose rather than a host Python
+process. It runs the API as `netsentry-api` on `127.0.0.1:8000` and the Flutter
+Web build as `netsentry-dashboard` on `127.0.0.1:8080`. The `kali-static`
+service is reachable only on the internal `analysis` network; it publishes no
+ports and runs with a read-only root filesystem, dropped capabilities, and
+`no-new-privileges`. The `pipeline` service is behind the `tools` profile.
+
+Prepare the ignored environment file and the local runtime paths that
+`compose.yaml` mounts (`data/runtime`, `data/demo`, `data/pcaps`,
+`data/analysis`, `rules/`, `dashboard-web/`). These are local evidence and build
+output, not source:
+
+```bash
+cp config/api.env.example config/api.env
+chmod 600 config/api.env
+docker compose build
+docker compose up -d
+docker compose ps
+```
+
+Verify the running stack before presenting it:
+
+```bash
+curl -fsS http://127.0.0.1:8000/health
+curl -fsS http://127.0.0.1:8000/api/stats
+curl -fsS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8080/
+docker compose logs -f api
+```
+
+Stop with `docker compose down`. Do not add `-v`; it removes named volumes.
+Run the offline pipeline through the tools profile, for example:
+
+```bash
+docker compose --profile tools run --rm --no-deps pipeline help
+```
+
+Back up project files and images with `bash ops/backup.sh`, run from the
+deployment root or with `NETSENTRY_ROOT` pointing at it. Verify a backup and
+restore it into a separate directory on alternate ports with
+`bash ops/restore-test.sh backups/netsentry-backup-<UTC>`; the restore test does
+not replace the running stack. The optional RITA + MongoDB stack is separate:
+`bash ops/rita.sh up`, `bash ops/rita.sh status`, and `bash ops/rita.sh down`.
+See [`RUNBOOK.md`](../RUNBOOK.md) for full operational detail.
+
+The source implements `GET /api/alerts/{alert_id}/triage`, but a deployment
+built before that commit does not serve it until the API image is rebuilt.
+Check `curl -fsS http://127.0.0.1:8000/api/alerts/alert-000001/triage` and do
+not describe the route as live unless it returns `200`.
 
 ## Run the offline detection pipeline
 
@@ -112,6 +163,10 @@ combined result.
 
 ### API and dashboard demonstration
 
+The Docker Compose stack above is the verified deployment. The host-process
+commands in this subsection remain available for source review and environments
+without containers.
+
 **Current-source review: 2026-12-02.** Use a completed local pipeline output and verify the configured source rather than relying on a previously used machine-specific bundle:
 
 ```bash
@@ -174,9 +229,10 @@ export are performed in the client. Confirm the configured file and actual
 API totals before presenting; historical datasets and browser checks are not
 the current service configuration.
 
-For the verified graduation demo, start the API against the combined file on
-loopback port 8131 and build the Flutter Web release with the public compile-time
-define `API_BASE_URL=http://127.0.0.1:8131`:
+For the local-launcher demonstration (an alternative to the Docker stack), start
+the API against the combined file on loopback port 8131 and build the Flutter
+Web release with the public compile-time define
+`API_BASE_URL=http://127.0.0.1:8131`:
 
 Keep both services bound to loopback. The API has no authentication. Do not claim a provider result, static candidate, alert, or heuristic association proves compromise, C2, or exfiltration. See [`docs/FINAL_DEMO_GUIDE.md`](FINAL_DEMO_GUIDE.md) for the current walkthrough and [`reports/autonomous_integration_release_report.md`](../reports/autonomous_integration_release_report.md) for the latest integration status.
 
@@ -242,7 +298,19 @@ The analyzer saves bounded static string candidates and parser metadata. The Mal
 
 The optional hash lookup is metadata-only and uses a backend-only key. The Flutter screen supports single lookup and batches of up to 10 MD5/SHA-1/SHA-256 hashes by sequentially calling the existing `GET /api/malware/intel/{file_hash}` route; there is no batch backend endpoint. It removes duplicate valid hashes locally and reports validation/provider errors per result. The API checks its process environment, then the protected local `config/api.env` (or `MALWAREBAZAAR_ENV_FILE`) on each lookup. File permissions should be `600` on POSIX. A MalwareBazaar match response was verified from the local API on 2026-11-29; the key is never part of the frontend or repository. Provider match is external metadata, not a verdict. See `docs/malwarebazaar_integration.md` for setup details.
 
-The Malware Intelligence case view can invoke bounded static inspection through the existing `kali-linux` WSL distribution using `KALI_STATIC_ANALYSIS_ROOT` (the path must be visible to both the Ubuntu API process and Kali WSL). Set that root only to an approved local directory visible to both Ubuntu and Kali WSL. The UI accepts a relative path under that root; the backend enforces the recorded SHA-256, 64 MiB maximum, fixed tool allowlist, 12-second per-tool timeout, 24 KiB output limit, and before/after hash checks. Kali WSL is network-connected and is not an isolated malware sandbox. Do not use the feature for samples that require isolation; no execution, extraction, upload, or download occurs.
+The Malware Intelligence case view can invoke bounded static inspection through
+the containerised `kali-static` service using `KALI_STATIC_ANALYSIS_ROOT` (the
+path is mounted into the container as `/samples`). When
+`KALI_STATIC_SERVICE_URL` is unset, the API falls back to the existing
+`kali-linux` WSL distribution, and the root must then be visible to both the
+Ubuntu API process and Kali WSL. Set that root only to an approved local
+directory. The UI accepts a relative path under that root; the backend enforces
+the recorded SHA-256, 64 MiB maximum, fixed tool allowlist, 12-second per-tool
+timeout, 24 KiB output limit, and before/after hash checks. The response keeps
+the `kali_wsl` key for Flutter compatibility. Neither backend is an isolated
+malware sandbox; the WSL fallback is network-connected. Do not use the feature
+for samples that require isolation; no execution, extraction, upload, or
+download occurs.
 
 The API has no request authentication. Keep it loopback-only. Local/provider metadata, publisher labels, engine alerts, and analyst hypotheses remain separate evidence classes. No UI PCAP upload, asynchronous sandbox job, curated YARA integration, ssdeep integration, or signature-verification capability is claimed.
 
@@ -250,4 +318,6 @@ The API has no request authentication. Keep it loopback-only. Local/provider met
 
 The existing Kali VM was inspected on 2026-11-27. Clipboard and drag-and-drop were disabled with owner approval, and the guest desktop was reached. Its guest tool inventory and no-egress behavior remain unverified; do not introduce samples into that VM until both are verified.
 
-Kali WSL is not a substitute isolation boundary. The current WSL integration reports `capa` unavailable in the configured package environment. YARA is not run without a reviewed local ruleset, and ClamAV signatures are not refreshed by the workflow. No sample was acquired or analyzed for this runbook update.
+The containerised service and the WSL fallback are not substitute isolation
+boundaries. The integration reports `capa` unavailable in the configured
+package environment. YARA is not run without a reviewed local ruleset, and ClamAV signatures are not refreshed by the workflow. No sample was acquired or analyzed for this runbook update.
