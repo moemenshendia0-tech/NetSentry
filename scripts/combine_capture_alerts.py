@@ -118,6 +118,13 @@ def load_specs(manifest: Path | None, inputs: list[Path]) -> list[dict[str, Any]
         root_captures = payload.get("captures")
         if not isinstance(root_captures, list) or not root_captures or not isinstance(root_captures[0], dict):
             raise CombineError(f"Input lacks captures metadata: {resolved.name}")
+        # Every alert of an input is stamped with one capture, so a multi-capture
+        # input would silently reassign its rows to the first capture.
+        if len(root_captures) > 1:
+            raise CombineError(
+                f"Input has {len(root_captures)} captures; pass one capture per input so "
+                f"alert provenance is not reassigned: {resolved.name}"
+            )
         specs.append({"path": resolved, "metadata": dict(root_captures[0])})
     return specs
 
@@ -136,6 +143,12 @@ def combine(specs: list[dict[str, Any]], out_dir: Path) -> Path:
     for spec in specs:
         input_path: Path = spec["path"]
         payload = read_json(input_path)
+        # Also guards --manifest mode, where specs come from the manifest.
+        root_captures = payload.get("captures")
+        if isinstance(root_captures, list) and len(root_captures) > 1:
+            raise CombineError(
+                f"Input has {len(root_captures)} captures; pass one capture per input: {input_path.name}"
+            )
         capture = safe_capture(spec["metadata"], input_path)
         if capture["capture_id"] in seen_ids:
             raise CombineError(f"Duplicate capture_id: {capture['capture_id']}")
@@ -145,6 +158,12 @@ def combine(specs: list[dict[str, Any]], out_dir: Path) -> Path:
         for alert in payload["alerts"]:
             if not isinstance(alert, dict):
                 raise CombineError(f"Malformed alert in {input_path.name}")
+            own_capture = alert.get("capture_id")
+            if own_capture and str(own_capture) != capture["capture_id"]:
+                raise CombineError(
+                    f"Alert capture_id {own_capture!r} does not match input capture "
+                    f"{capture['capture_id']!r}: {input_path.name}"
+                )
             stamped = dict(alert)
             stamped["capture_id"] = capture["capture_id"]
             if capture.get("capture_sha256"):

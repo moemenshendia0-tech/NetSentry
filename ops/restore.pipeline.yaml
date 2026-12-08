@@ -1,0 +1,5 @@
+# Used only by ops/restore-test.sh: run the restored pipeline image that was
+# loaded from the backup, not the local netsentry-pipeline:latest tag.
+services:
+  pipeline:
+    image: netsentry-pipeline:restore-test

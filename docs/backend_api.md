@@ -17,13 +17,39 @@ python -m uvicorn api.main:app --host 127.0.0.1 --port 8001
 
 Port 8001 is the documented example port, not an application default. If it is occupied, select another unused loopback port and configure the Flutter `API_BASE_URL` to match. Do not stop a service you did not start; historical QA logs mention ports 8000, 8106, 8111, and 8114 as machine-specific examples, not portable configuration. Keep every API and dashboard instance bound to loopback.
 
-`UNIFIED_ALERTS_PATH` has no portable project default; configure it to the intended run. If the alert file is unavailable or invalid, health reports degraded and data endpoints return a sanitized service error. `MALWARE_ANALYSIS_STORE_PATH` must point to the operator-selected JSON store; API requests cannot choose arbitrary filesystem paths.
+`UNIFIED_ALERTS_PATH` has no portable absolute default; if unset, the API falls back to `unified/alerts.json` relative to the process working directory. Configure it to the intended run. If the alert file is unavailable or invalid, health reports degraded and data endpoints return a sanitized service error. `MALWARE_ANALYSIS_STORE_PATH` must point to the operator-selected JSON store; API requests cannot choose arbitrary filesystem paths.
+
+### Docker Compose
+
+The verified deployment runs the API in the `netsentry-api` container on
+`127.0.0.1:8000`, with runtime alerts mounted read-only from
+`./data/runtime` and the local analysis store from `./data/demo`. The Kali
+static-inspection service is reached over the internal `analysis` network; only
+the API and dashboard publish loopback ports.
+
+```bash
+cp config/api.env.example config/api.env
+chmod 600 config/api.env
+docker compose build
+docker compose up -d
+docker compose ps
+curl -fsS http://127.0.0.1:8000/health
+curl -fsS http://127.0.0.1:8000/api/stats
+```
+
+Stop with `docker compose down`; do not add `-v`, because it removes named
+volumes. Back up with `bash ops/backup.sh` and restore-test into a separate
+directory with `bash ops/restore-test.sh backups/netsentry-backup-<UTC>`. The
+running deployment is independent of the Git checkout: runtime data, builds,
+and credentials are not committed. See `RUNBOOK.md` for ports, health checks,
+pipeline runs, optional RITA, and recovery detail.
 
 ## Routes
 
 - `GET /health`: API state and alert-file availability.
 - `GET /api/alerts`: paginated alert list. Query parameters: `page` (default 1), `page_size` (default 50, maximum 500), `severity`, `source_tool`, `rule_id`, `src_ip`, `dst_ip`, free-text `q`, and `capture_id`.
 - `GET /api/alerts/{alert_id}`: one alert by response ID. IDs are positional response identifiers and are not written to the source file. An optional `capture_id` query parameter scopes the lookup; an alert from another capture returns a sanitized 404.
+- `GET /api/alerts/{alert_id}/triage`: read-only deterministic triage for one alert. Returns observed facts from the source row, missing context, recommended review steps, and limitations; it does not mutate the dataset, assign a verdict, or call an external model. An optional `capture_id` query parameter scopes the lookup. The current source implements this route; a deployment built before that commit must be rebuilt before it responds. Verify the running service with `curl -fsS http://127.0.0.1:8000/api/alerts/alert-000001/triage` rather than assuming it is live.
 - `GET /api/captures`: capture inventory with safe provenance fields and per-capture alert counts. Source filesystem paths are never returned.
 - `GET /api/captures/{capture_id}`: one capture summary.
 - `GET /api/captures/{capture_id}/stats`: source, severity, and rule counts for one capture.
@@ -67,9 +93,9 @@ new PCAP analysis and not two rows with the same source. These rows are alerts
 for triage, not confirmed attacks. FormBook, Runner, and WebInvestigation are
 historical investigations and are not loaded into this release dataset.
 
-MalwareBazaar credentials are read from the backend process environment or from the ignored local `config/api.env` file (owner-only permissions, `chmod 600`). The file is parsed as data, not sourced as shell code. `MALWAREBAZAAR_ENV_FILE` may point to another protected local file. Do not place the key in Flutter or commit it.
+MalwareBazaar credentials are read from the backend process environment or from the ignored local `config/api.env` file (owner-only permissions, `chmod 600`; on DrvFs the mode may remain `777` and Windows ACLs govern access). The file is parsed as data, not sourced as shell code. `MALWAREBAZAAR_ENV_FILE` may point to another protected local file. Do not place the key in Flutter or commit it.
 
-Kali WSL inspection is for bounded static triage only. Kali WSL has network access and is not a sandbox; keep API and UI loopback-bound, and do not use this endpoint to analyze samples whose handling requires isolation. YARA is not run unless `KALI_YARA_RULES_DIR` names a reviewed local rule directory; no rules are bundled. `capa` is unavailable unless separately installed. ClamAV signature databases are not refreshed by the workflow. Tool output is not a verdict.
+Kali static inspection is for bounded static triage only. The default backend is the containerised `kali-static` service on the internal `analysis` network; the API reaches it through `KALI_STATIC_SERVICE_URL`, and the local `wsl.exe -d kali-linux` path is a fallback when that variable is unset. Neither backend is an isolated malware sandbox; keep API and UI loopback-bound, and do not use this endpoint to analyze samples whose handling requires isolation. YARA is not run unless `KALI_YARA_RULES_DIR` names a reviewed local rule directory; no rules are bundled. `capa` is unavailable unless separately installed. ClamAV signature databases are not refreshed by the workflow. The response keeps the `kali_wsl` key for Flutter compatibility. Tool output is not a verdict.
 
 The service permits loopback browser origins for local UI development. CORS is not authentication. Keep both services bound to `127.0.0.1`; do not expose this MVP to a network.
 

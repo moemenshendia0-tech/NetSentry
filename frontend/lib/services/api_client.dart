@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 
 import '../models/alert.dart';
+import '../models/alert_triage.dart';
 import '../models/alerts_page.dart';
 import '../models/capture.dart';
 import '../models/dashboard_stats.dart';
@@ -80,6 +81,24 @@ class ApiClient {
       throw const ApiException('The API returned an invalid alert response.');
     }
     return Alert.fromJson(alert);
+  }
+
+  Future<AlertTriage> getAlertTriage(
+    String alertId, {
+    String? captureId,
+  }) async {
+    final parameters = <String, String>{
+      if (_hasValue(captureId)) 'capture_id': captureId!,
+    };
+    final json = await _getJson(
+      '/api/alerts/${Uri.encodeComponent(alertId)}/triage',
+      queryParameters: parameters,
+    );
+    final triage = json['triage'];
+    if (triage is! Map<String, dynamic>) {
+      throw const ApiException('The API returned an invalid triage response.');
+    }
+    return AlertTriage.fromJson(triage);
   }
 
   Future<DashboardStats> getStats({String? captureId}) async {

@@ -77,12 +77,14 @@ The API's Kali action supports an optional reviewed rule directory through
 directory is configured by default, so the tool reports `not_run`. When an
 administrator configures a directory:
 
-- it must be an absolute, non-symlinked directory visible to Kali WSL (use a
-  `/mnt/c/...` path when the API runs inside WSL);
+- it must be an absolute, non-symlinked directory readable by the backend
+  (mounted into the Kali container, or visible to Kali WSL when the fallback is
+  used);
 - it may contain only regular `.yar` and `.yara` files, with a total size of
   at most 1 MiB and no empty files;
-- YARA is then invoked as `yara --no-warnings <rules-dir> <sample>` through the
-  same fixed allowlist, timeout, output cap, and hash check as the other tools.
+- YARA is then invoked as `yara --no-warnings <rule files> <sample>` through
+  the same fixed allowlist, timeout, output cap, and hash check as the other
+  tools.
 
 Review every rule's provenance and licence before placing it there. Do not
 download unreviewed rules and do not present a rule match as a malware verdict.

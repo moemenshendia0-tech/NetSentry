@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:network_traffic_dashboard/models/alert.dart';
+import 'package:network_traffic_dashboard/models/alert_triage.dart';
 import 'package:network_traffic_dashboard/screens/dashboard_screen.dart';
 import 'package:network_traffic_dashboard/services/api_client.dart';
 
@@ -423,11 +424,27 @@ void main() {
 
   testWidgets('Zeek details label uid as Zeek Connection UID', (tester) async {
     await _pumpAlertDetails(tester, _zeekDetail());
+    expect(find.text('Evidence-backed triage'), findsOneWidget);
+    expect(find.text('Review in context.'), findsOneWidget);
+    expect(find.text('Source IP: 10.0.0.1'), findsOneWidget);
+    expect(find.text('• Synthetic review step.'), findsOneWidget);
+    expect(find.text('• Synthetic triage limitation.'), findsOneWidget);
 
     expect(find.text('Zeek Connection UID'), findsOneWidget);
     expect(find.text('C12345'), findsOneWidget);
     expect(find.text('Suricata Flow ID'), findsNothing);
     expect(find.text('Connection UID'), findsNothing);
+  });
+
+  testWidgets('alert details report unavailable triage clearly', (
+    tester,
+  ) async {
+    await _pumpAlertDetails(tester, _zeekDetail(), triageFails: true);
+
+    expect(
+      find.text('Triage is not available for this alert.'),
+      findsOneWidget,
+    );
   });
 
   testWidgets('details omit identifiers that are absent from the source', (
@@ -894,13 +911,34 @@ Future<void> _scrollTo(WidgetTester tester, Finder target) async {
 
 Future<void> _pumpAlertDetails(
   WidgetTester tester,
-  Map<String, Object?> json,
-) async {
+  Map<String, Object?> json, {
+  bool triageFails = false,
+}) async {
   final alert = Alert.fromJson(json);
   await tester.pumpWidget(
     MaterialApp(
       home: Scaffold(
-        body: AlertDetailsDialog(alert: alert, loadDetails: () async => alert),
+        body: AlertDetailsDialog(
+          alert: alert,
+          loadDetails: () async => alert,
+          loadTriage: () async {
+            if (triageFails) {
+              throw const ApiException('Alert not found', statusCode: 404);
+            }
+            return AlertTriage.fromJson({
+              'alert_id': alert.alertId,
+              'risk_priority': 'medium',
+              'priority_guidance': 'Review in context.',
+              'assessment': 'Synthetic assessment.',
+              'observed_facts': [
+                {'field': 'src_ip', 'label': 'Source IP', 'value': '10.0.0.1'},
+              ],
+              'missing_context': ['Synthetic missing context.'],
+              'recommended_steps': ['Synthetic review step.'],
+              'limitations': ['Synthetic triage limitation.'],
+            });
+          },
+        ),
       ),
     ),
   );

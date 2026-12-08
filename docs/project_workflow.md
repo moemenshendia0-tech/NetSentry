@@ -60,11 +60,13 @@ The local static-analysis CLI reads an explicitly selected file without
 executing or extracting it and writes metadata to an operator-selected local
 store. Imported telemetry may be normalized and submitted to the API by a
 separate producer. The Flutter view does not upload files or submit telemetry.
-MalwareBazaar provides optional hash metadata only. Kali WSL inspection is
-environment-dependent, network-connected, and not a sandbox. The backend
-invokes the local `kali-linux` WSL distro through `wsl.exe`; it does not connect
-over SSH to a separate Kali workspace. Configure and verify the analysis root,
-file hash, distro, and tool availability before using the optional action.
+MalwareBazaar provides optional hash metadata only. Kali static inspection is
+environment-dependent and not a sandbox. The backend normally calls the
+containerised `kali-static` service over an internal Docker network and falls
+back to the local `kali-linux` WSL distro through `wsl.exe` when
+`KALI_STATIC_SERVICE_URL` is unset; it does not connect over SSH to a separate
+Kali workspace. Configure and verify the analysis root, file hash, backend or
+distro, and tool availability before using the optional action.
 
 ## Supporting documentation
 

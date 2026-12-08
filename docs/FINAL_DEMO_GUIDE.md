@@ -10,14 +10,26 @@ separate static file inspection
 > static indicators are investigation leads, not proof of compromise,
 > command-and-control, or malware execution.
 
+> **Deployment note.** The verified Docker deployment serves the API on
+> `http://127.0.0.1:8000` and the dashboard on `http://127.0.0.1:8080`. The
+> `scripts/start_demo.sh` launcher below is an alternative for a clean local
+> checkout and uses ports `8131`/`8132`. Confirm which environment you are
+> presenting. The evidence-backed `GET /api/alerts/{alert_id}/triage` route is
+> present in the source, but a deployment built before that change does not
+> serve it until the API image is rebuilt; do not present it as live without
+> checking the response.
+
 ---
 
-## 1. Before the demonstration
+## 1. Before the demonstration (local launcher alternative)
+
+The Docker deployment is the primary environment; see the note above. The
+launcher below runs the API and dashboard directly without containers:
 
 Open a fresh terminal:
 
 ```bash
-cd ~/projects/soc-dashboard-main
+cd /path/to/NetSentry
 ./scripts/start_demo.sh
 ```
 
@@ -76,7 +88,10 @@ Say:
 > lookups. Alert IDs remain positional over the combined 155 rows. Combining
 > captures does not deduplicate or correlate them.
 
-### Step 3 — Demonstrate triage (1–2 minutes)
+### Step 3 — Demonstrate alert review (1–2 minutes)
+
+This step demonstrates the analyst review workflow in the dashboard, not the
+separate evidence-backed `/triage` API route.
 
 In the alert queue:
 
@@ -116,7 +131,7 @@ Select `netsentry_benign_fixture.elf`.
 Point out:
 
 - label `synthetic_fixture`
-- SHA-256 `d909f8d1…13e442c`
+- SHA-256 `d909f8d1…2ce913`
 - 16,080 bytes, `ELF executable candidate`
 - ELF header, sections, dependencies, printable strings, and byte-offset
   evidence references
@@ -124,7 +139,9 @@ Point out:
   **unverified strings**, not confirmed IOCs
 - the limitation panel
 
-Scroll to **Kali WSL static inspection** and show the recorded tool statuses:
+Scroll to **Kali static inspection** and show the recorded tool statuses. In the
+Docker deployment these come from the containerised `kali-static` service; a
+host-process deployment may use the WSL fallback:
 
 - complete: `file`, `strings`, `readelf`, `objdump`, `exiftool`, `ssdeep`,
   `binwalk`
@@ -157,8 +174,9 @@ State clearly:
 - Only a metadata-only MalwareBazaar lookup was verified separately; no sample
   was downloaded or executed. A provider match is context, not proof of
   compromise.
-- The Kali action uses the local `kali-linux` WSL distribution, not SSH to a
-  separate Kali VM. Kali WSL has network access and is not a sandbox.
+- The Kali action normally uses the containerised `kali-static` service, with
+  the local `kali-linux` WSL distribution as a fallback. It is not SSH to a
+  separate Kali VM. Neither backend is an isolated malware sandbox.
 - The 155-alert output's 26-row Netmetria input hash cannot be independently
   rechecked because its source bundle was not found.
 - There is no authentication; the service is for local use only.
@@ -173,7 +191,7 @@ State clearly:
 | Capture selector and scoped views | Implemented and verified |
 | Filters, pagination, details, network analysis | Implemented and verified |
 | Local static parser and store | Implemented and verified |
-| Kali WSL static inspection | Implemented and verified locally |
+| Kali static inspection (container; WSL fallback) | Implemented and verified locally |
 | MalwareBazaar live lookup | Implemented; live metadata-only lookup verified locally on 2026-12-03 (no download/execution) |
 | SSH to a separate Kali VM | Not used / not claimed |
 | Dynamic analysis or sandbox | Not implemented |
@@ -190,7 +208,9 @@ State clearly:
   port with `ss -ltnp`.
 - **Dashboard shows no data:** confirm `curl -fsS http://127.0.0.1:8131/api/stats`
   returns 155, then reload the page.
-- **Kali tool shows unavailable:** the first WSL call can hit a cold start.
+- **Kali tool shows unavailable:** check `docker compose ps` for the
+  `netsentry-kali-static` health state; the first WSL fallback call can also hit
+  a cold start.
   Re-run the inspection once. The launcher warms the distribution at startup.
 - **Malware case missing:** confirm the launcher's `NETSENTRY_DEMO_DATA` and
   `MALWARE_ANALYSIS_STORE_PATH` are set to the demo store; the launcher
@@ -204,10 +224,12 @@ The combined dataset is the verified 155-alert output with SHA-256
 `00b207d41bb3a28b86e93df4b0497860e7ed8f9ea9accb02d40cf8e488080e6f`,
 containing 129 baseline rows and 26 Netmetria rows. The combined output hash,
 counts, capture IDs, and per-capture hashes are verified. The 26-row source
-bundle was not found, so that input's hash remains unverified. The Flutter
-release is `flutter-web-20261203T023314Z-rita`, rebuilt on 2026-12-03 from the
-current source with the embedded API base URL `http://127.0.0.1:8131`; its
-`SHA256SUMS` verifies 41/41 OK. The previous 2026-11-29 release remains
-untouched. Full details, checks, and limitations are in the
-[Final Technical Report](../reports/FINAL_TECHNICAL_REPORT_2026-12-03.md) and
-the [155-alert restore report](../reports/RESTORE_155_2026-12-02.md).
+bundle was not found, so that input's hash remains unverified. The active
+Flutter release is `flutter-web-20261204T014424Z-alert-identifiers` with the
+embedded API base URL `http://127.0.0.1:8131`; its external SHA-256 seal
+verifies 40/40 OK. The earlier `flutter-web-20261203T023314Z-rita` release
+(internal `SHA256SUMS` 41/41 OK) and the 2026-11-29 release remain in place.
+The [Final Technical Report](../reports/FINAL_TECHNICAL_REPORT_2026-12-03.md)
+documents the 2026-12-03 build and its checks; the
+[155-alert restore report](../reports/RESTORE_155_2026-12-02.md) documents the
+dataset restore.

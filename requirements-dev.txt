@@ -1,2 +1,3 @@
+# Declared test inputs. CI installs requirements-dev.lock.txt, not this file.
 -r requirements-api.txt
-pytest>=8,<10
+pytest==9.2.0
