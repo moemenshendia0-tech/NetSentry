@@ -2,6 +2,6 @@
 #   requirements-api.lock.txt  (runtime image)
 #   requirements-dev.lock.txt  (tests)
 fastapi==0.165.0
-uvicorn==0.54.0
+uvicorn==0.55.0
 httpx==0.28.1
 jsonschema==4.26.0
