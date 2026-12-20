@@ -21,6 +21,10 @@ services:
       KALI_STATIC_SERVICE_URL: http://kali-static:9000
     ports:
       - "127.0.0.1:8000:8000"
+    # Lets the API reach an Ollama server on the Docker host for the optional
+    # AI Investigation. Set OLLAMA_BASE_URL in config/api.env to use it.
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     volumes:
       - ./data/runtime:/runtime:ro
       - ./data/demo:/data
