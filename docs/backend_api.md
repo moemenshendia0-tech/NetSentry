@@ -85,7 +85,7 @@ changes the source file: it only filters the in-memory rows used by list,
 detail, stats, and network-analysis responses. Cross-capture correlation is not
 performed, and `unassigned_alert_count` reports rows with no capture provenance.
 
-The verified local two-capture bundle contains 155 rows: 129 from
+The current dataset has 274 rows across 5 captures (see the README's Dataset section). The examples in this document come from earlier bundles. The historical two-capture bundle contains 155 rows: 129 from
 `cap-baseline-a38267943a7bf3b0e` (127 Suricata + 2 Zeek) and 26 from
 `cap-netmetria-84e66539101bcf14` (22 Suricata + 4 Zeek). Combined counts are 149
 Suricata + 6 Zeek and severity HIGH 1, MEDIUM 60, LOW 94. It is an
