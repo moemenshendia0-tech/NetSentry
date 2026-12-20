@@ -121,7 +121,7 @@ Errors use the usual `{"error": {"code", "message"}}` body:
 | 502 | `ai_response_invalid`, `ai_response_incomplete` | The model output was not valid JSON, missed keys, or had wrong types. |
 | 502 | `ai_direction_conflict` | The model swapped source and destination; retry. |
 
-The Flutter client waits up to 3 minutes before showing a timeout message. In the Docker deployment `OLLAMA_BASE_URL` is not set by `compose.yaml`; set it in `config/api.env` to an Ollama address reachable from the container, otherwise the route returns 503.
+The Flutter client waits up to 3 minutes before showing a timeout message. In the Docker deployment, set `OLLAMA_BASE_URL=http://host.docker.internal:11434` in `config/api.env` (the template includes it); `compose.yaml` maps `host.docker.internal` to the Docker host. Without it the route returns 503. On Linux Docker Engine, Ollama must also listen on the Docker bridge address, not `0.0.0.0`.
 
 Known limitation (verified live on 2026-12-20): the 1.5B model sometimes describes internal and external IP addresses incorrectly. The output is an AI-generated lead, not a verdict; compare it with the alert fields and the deterministic `/triage` note.
 
