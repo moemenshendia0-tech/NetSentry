@@ -66,9 +66,10 @@ input hashes by validated `capture_id`; this does not repair the old manifest.
 
 The most recent operator-generated candidate dataset contains **274 alerts
 across 5 captures**: 199 Suricata, 39 Zeek, and 36 ProjectDetector. Severity
-counts are High 22, Medium 105, and Low 147. Its SHA-256 begins `48a9740b`
-and ends `3601a` (abbreviated here; the full value is recorded with the local
-preservation copy). Like the earlier datasets, it is not included in Git.
+counts are High 22, Medium 105, and Low 147. Its SHA-256 is
+`48a9740bcfe6fada2bc450a8e4914be3521939a94aa3cc9ab485324c5f03601a`. The row,
+source, severity, and per-capture counts below were rechecked against that file
+on 2026-12-20. Like the earlier datasets, it is not included in Git.
 
 | Capture | Alerts |
 |---|---:|
