@@ -41,35 +41,16 @@ NetSentry aims to make these distinctions visible by retaining source provenance
 - Keep static candidates, telemetry associations, provider metadata, and network alerts distinguishable.
 - Document technical boundaries and validation gaps without presenting assumptions as confirmed facts.
 
-## Verified Demonstration Data
+## Dataset
 
-The verified baseline dataset contains **129 alerts**: 127 Suricata and 2
-Zeek. Its SHA-256 is
-`926cdfa54109e3c6e3e6f1858690f77aff1630cc4d9b197806e85dd74a096187`.
+### Current dataset: 274 alerts (2026-12-17)
 
-The verified multi-capture output contains **155 alerts**: 149 Suricata and 6
-Zeek, with 129 baseline rows and 26 rows from a second capture. The output
-SHA-256 is
-`00b207d41bb3a28b86e93df4b0497860e7ed8f9ea9accb02d40cf8e488080e6f`. These
-operator-generated data files are not included in Git; use a local path such
-as `<release-root>/multi-capture-alerts-20261129-opencode/alerts.json`.
-
-The 155-row output hash and row count were reverified, and its baseline subset
-matches the verified 129-alert dataset. The historical combine manifest has
-only one input-hash entry because both source files were named `alerts.json`.
-The 26-row source bundle was not found in the workspaces searched, so its
-input-file hash cannot be independently rechecked. The source provenance for
-that historical output is therefore incomplete. The combiner now keys future
-input hashes by validated `capture_id`; this does not repair the old manifest.
-
-### Final candidate dataset (2026-12-17)
-
-The most recent operator-generated candidate dataset contains **274 alerts
-across 5 captures**: 199 Suricata, 39 Zeek, and 36 ProjectDetector. Severity
-counts are High 22, Medium 105, and Low 147. Its SHA-256 is
+The current NetSentry dataset contains **274 alerts across 5 captures**:
+199 Suricata, 39 Zeek, and 36 ProjectDetector. Severity counts are High 22,
+Medium 105, and Low 147. Its SHA-256 is
 `48a9740bcfe6fada2bc450a8e4914be3521939a94aa3cc9ab485324c5f03601a`. The row,
-source, severity, and per-capture counts below were rechecked against that file
-on 2026-12-20. Like the earlier datasets, it is not included in Git.
+source, severity, and per-capture counts were rechecked against that file on
+2026-12-20. The data file is operator-generated and is not included in Git.
 
 | Capture | Alerts |
 |---|---:|
@@ -79,11 +60,28 @@ on 2026-12-20. Like the earlier datasets, it is not included in Git.
 | `cap-287d6dee90cfef71` | 22 |
 | `cap-cf31ec09cf2ece5d` | 1 |
 
-Field-level provenance gaps for this dataset (for example missing `uid` and
-`related_*` links) are listed in
+Field-level provenance gaps (for example missing `uid` and `related_*` links)
+are listed in
 [`reports/MISSING_INFORMATION_INVESTIGATION.md`](reports/MISSING_INFORMATION_INVESTIGATION.md).
-The 129- and 155-alert datasets above remain the historical verification
-records; the one-command demo launcher still checks the 155-alert hash.
+Before presenting counts, confirm them from the running API (`/api/stats`).
+
+### Historical datasets
+
+These earlier outputs are kept as verification records.
+
+- **129 alerts** (baseline): 127 Suricata and 2 Zeek. SHA-256
+  `926cdfa54109e3c6e3e6f1858690f77aff1630cc4d9b197806e85dd74a096187`.
+- **155 alerts** (multi-capture, 2026-11-29): 149 Suricata and 6 Zeek, with
+  129 baseline rows and 26 rows from a second capture. SHA-256
+  `00b207d41bb3a28b86e93df4b0497860e7ed8f9ea9accb02d40cf8e488080e6f`. The
+  one-command demo launcher (`scripts/start_demo.sh`) still checks this hash.
+
+The 155-row output hash and row count were reverified, and its baseline subset
+matches the 129-alert dataset. Its historical combine manifest has only one
+input-hash entry because both source files were named `alerts.json`, and the
+26-row source bundle was not found, so that output's source provenance is
+incomplete. The combiner now keys input hashes by validated `capture_id`; this
+does not repair the old manifest.
 
 ## Key Features
 
@@ -416,7 +414,7 @@ For the local demonstration, use the launcher from a fresh terminal:
 ./scripts/start_demo.sh
 ```
 
-It verifies the 155-alert dataset hash, refuses to replace unrelated
+It verifies the historical 155-alert dataset hash, refuses to replace unrelated
 listeners, warms the optional Kali backend, starts the API on
 `127.0.0.1:8131`, serves the verified Flutter release on `127.0.0.1:8132`,
 and records logs/PIDs under `~/soc-dashboard-run/`. Stop only those services

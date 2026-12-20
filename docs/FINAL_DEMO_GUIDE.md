@@ -1,5 +1,7 @@
 # Professor Demonstration Guide
 
+> This guide records the 2026-12-02 walkthrough on the historical 155-alert dataset. The current dataset has 274 alerts across 5 captures; see the README's [Dataset](../README.md#dataset) section. The steps are the same; the counts on screen will differ.
+
 **Project:** NetSentry — Network Threat Detection & Malware Intelligence
 **Demonstration:** Local, offline analysis of historical network traffic plus
 separate static file inspection
