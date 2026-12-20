@@ -69,6 +69,7 @@ simulations/**/www/
 *.backup
 *.pre_*
 *.bak_*
+*.bak-*
 *.backup_*
 *.pre_finalize_*
 *.swp

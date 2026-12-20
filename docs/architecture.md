@@ -11,6 +11,7 @@ Authorized PCAP (read-only)
 
 Local file ─> bounded static-analysis CLI ─> schema-validated local JSON store ─> API/UI
 MalwareBazaar hash metadata lookup ─────────────────────────────────────────────> API/UI
+One alert (on demand) ─> FastAPI ─> local Ollama (qwen2.5:1.5b-instruct) ─> checked AI explanation ─> UI
 ```
 
 The pipeline reuses the project's Zeek/Suricata adapters and merge code. The PCAP intelligence builder wraps that pipeline to capture provenance, metadata, and normalized observations; it does not create a second alert engine. ProjectDetector findings are distinct from native engine alerts.
@@ -18,7 +19,9 @@ The pipeline reuses the project's Zeek/Suricata adapters and merge code. The PCA
 ## Multi-capture serving path
 
 The dashboard calls `/health`, `/api/captures`, `/api/alerts`,
-`/api/alerts/{alert_id}`, `/api/stats`, and `/api/network-analysis`. When
+`/api/alerts/{alert_id}`, `/api/alerts/{alert_id}/triage`, `/api/stats`, and
+`/api/network-analysis`, and calls `POST /api/alerts/{alert_id}/explain` only
+when the analyst asks for an AI Investigation. When
 capture metadata is present, selection scopes alert pages, statistics, detail
 lookups, and network-analysis summaries. Legacy datasets without capture
 metadata remain supported and do not show a capture selector. Search,
@@ -34,6 +37,7 @@ RITA is not part of this path. A RITA 4.8.2 offline result is preserved separate
 - Engine alerts are rule/tool observations. A publisher scenario label or provider hash match does not prove compromise, execution, C2, or exfiltration.
 - The FastAPI MVP serves operator-configured JSON paths and has no authentication. Bind only to loopback.
 - The Flutter app uses compile-time `API_BASE_URL`; it does not receive provider credentials.
+- **AI Investigation:** the API sends selected fields of one alert to the Ollama server at `OLLAMA_BASE_URL` (local by default). The answer is checked before it is returned: swapped source/destination roles are rejected, facts citing indicators absent from the alert are marked unverified, and MITRE ATT&CK mappings are marked unsupported. The result is labelled AI-generated and is not stored or used as a verdict. The deterministic `/triage` note is the non-AI alternative.
 - Local static metadata parsing is CLI-based. No API upload/job route, live sandbox, bundled/curated YARA rules, similarity matching, or signature verification is implemented. YARA runs only against an operator-supplied, reviewed rule directory; ssdeep output is metadata only.
 - **Direct identifier match:** A non-empty UID or flow ID may link an alert and telemetry event only when `source_tool` and an explicit source-log path also match. The path is taken from the existing source/evidence-reference fields; if it is missing or differs, no direct link is returned. The schema has no typed capture ID, so reusing an identical relative path across captures can still be ambiguous; use unique source paths. This is a record-level identifier match, not proof of causality or attribution.
 - **PID limitation:** PID/`process_id` equality is not used to create a relationship. The current telemetry model has generic event data but no typed host, PID namespace, or process-lifetime fields. A PID match alone cannot identify the same process across hosts or time.
