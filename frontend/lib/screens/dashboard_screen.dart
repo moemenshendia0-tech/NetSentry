@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../models/alert.dart';
 import '../models/alert_triage.dart';
+import '../models/ai_explanation.dart';
 import '../models/alerts_page.dart';
 import '../models/capture.dart';
 import '../models/dashboard_stats.dart';
@@ -332,6 +333,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
           captureId: _selectedCaptureId,
         ),
         loadTriage: () => widget.apiClient.getAlertTriage(
+          alert.alertId,
+          captureId: _selectedCaptureId,
+        ),
+        loadExplanation: () => widget.apiClient.explainAlert(
           alert.alertId,
           captureId: _selectedCaptureId,
         ),
@@ -3357,10 +3362,12 @@ class AlertDetailsDialog extends StatefulWidget {
     required this.alert,
     required this.loadDetails,
     required this.loadTriage,
+    this.loadExplanation = _aiUnavailable,
   });
   final Alert alert;
   final Future<Alert> Function() loadDetails;
   final Future<AlertTriage> Function() loadTriage;
+  final Future<AIExplanation> Function() loadExplanation;
 
   @override
   State<AlertDetailsDialog> createState() => _AlertDetailsDialogState();
@@ -3371,6 +3378,9 @@ class _AlertDetailsDialogState extends State<AlertDetailsDialog> {
   AlertTriage? _triage;
   Object? _triageError;
   bool _triageLoading = false;
+  AIExplanation? _aiResult;
+  Object? _aiError;
+  bool _aiLoading = false;
 
   @override
   void initState() {
@@ -3396,6 +3406,26 @@ class _AlertDetailsDialogState extends State<AlertDetailsDialog> {
       setState(() {
         _triageError = error;
         _triageLoading = false;
+      });
+    }
+  }
+
+  Future<void> _loadAI() async {
+    if (_aiLoading) return;
+    _aiLoading = true;
+    try {
+      final value = await widget.loadExplanation();
+      if (!mounted) return;
+      setState(() {
+        _aiResult = value;
+        _aiError = null;
+        _aiLoading = false;
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _aiError = error;
+        _aiLoading = false;
       });
     }
   }
@@ -3638,6 +3668,13 @@ class _AlertDetailsDialogState extends State<AlertDetailsDialog> {
                     error: _triageError,
                     loading: _triageLoading,
                     onRetry: () => setState(_loadTriage),
+                  ),
+                  const SizedBox(height: 16),
+                  _AISection(
+                    result: _aiResult,
+                    error: _aiError,
+                    loading: _aiLoading,
+                    onAnalyze: () => setState(_loadAI),
                   ),
                   const SizedBox(height: 12),
                   const Text(
@@ -4017,6 +4054,152 @@ class _TriageChip extends StatelessWidget {
           letterSpacing: 0.6,
         ),
       ),
+    );
+  }
+}
+
+Future<AIExplanation> _aiUnavailable() async {
+  throw const ApiException('AI analysis is not available in this view.');
+}
+
+class _AISection extends StatelessWidget {
+  const _AISection({
+    required this.result,
+    required this.error,
+    required this.loading,
+    required this.onAnalyze,
+  });
+
+  final AIExplanation? result;
+  final Object? error;
+  final bool loading;
+  final VoidCallback onAnalyze;
+
+  String _message(Object value) {
+    if (value is! ApiException) {
+      return 'AI analysis failed. Check the API and retry.';
+    }
+    switch (value.code) {
+      case 'alert_not_found':
+        return 'Alert not found.';
+      case 'ai_busy':
+        return 'Another AI analysis is running. Retry in a moment.';
+      case 'ai_provider_unavailable':
+        return 'The local AI model is unavailable. Start Ollama and retry.';
+      case 'ai_timeout':
+      case 'request_timeout':
+        return 'AI analysis took too long. Retry shortly.';
+      default:
+        return value.message;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final r = result;
+    final lines = <Widget>[];
+    if (loading) {
+      lines.add(
+        const Text(
+          'Analyzing locally... this can take 30-60 seconds.',
+          style: TextStyle(fontSize: 11),
+        ),
+      );
+    } else if (error != null) {
+      lines.add(Text(_message(error!), style: const TextStyle(fontSize: 11)));
+      lines.add(TextButton(onPressed: onAnalyze, child: const Text('Retry')));
+    } else if (r != null) {
+      lines.add(Text(r.summary, style: const TextStyle(fontSize: 12)));
+      for (final fact in r.verifiedFacts) {
+        lines.add(Text('- $fact', style: const TextStyle(fontSize: 11)));
+      }
+      for (final claim in r.unverifiedClaims) {
+        lines.add(
+          Text(
+            '- UNVERIFIED: ${claim.claim}',
+            style: const TextStyle(fontSize: 11, color: SocColors.medium),
+          ),
+        );
+      }
+      if (r.interpretation.isNotEmpty) {
+        lines.add(
+          Text(
+            r.interpretation,
+            style: const TextStyle(
+              fontSize: 11,
+              color: SocColors.textSecondary,
+            ),
+          ),
+        );
+      }
+      for (final step in r.recommendedSteps) {
+        lines.add(Text('- $step', style: const TextStyle(fontSize: 11)));
+      }
+      for (final mitre in r.mitreAttack) {
+        lines.add(
+          Text(
+            '${mitre.mapping} (supported: ${mitre.supported})',
+            style: const TextStyle(fontSize: 11, color: SocColors.medium),
+          ),
+        );
+      }
+      lines.add(
+        Text(
+          'Confidence: ${r.confidence}',
+          style: const TextStyle(fontSize: 11),
+        ),
+      );
+      for (final limit in r.limitations) {
+        lines.add(
+          Text(
+            '- $limit',
+            style: const TextStyle(
+              fontSize: 11,
+              color: SocColors.textSecondary,
+            ),
+          ),
+        );
+      }
+    } else {
+      lines.add(
+        const Text(
+          'Optional. Runs only when you ask.',
+          style: TextStyle(fontSize: 11, color: SocColors.textSecondary),
+        ),
+      );
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Wrap(
+          spacing: 8,
+          runSpacing: 6,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            const Text(
+              'AI Investigation',
+              style: TextStyle(fontWeight: FontWeight.w700),
+            ),
+            const Text(
+              'AI-GENERATED',
+              style: TextStyle(fontSize: 9, color: SocColors.primary),
+            ),
+            FilledButton.tonalIcon(
+              key: const ValueKey('ai-analyze'),
+              onPressed: loading ? null : onAnalyze,
+              icon: const Icon(Icons.auto_awesome, size: 16),
+              label: const Text('Analyze with AI'),
+            ),
+          ],
+        ),
+        const SizedBox(height: 4),
+        const Text(
+          'Runs the local model on this alert only; 30-60 seconds expected.',
+          style: TextStyle(color: SocColors.textSecondary, fontSize: 11),
+        ),
+        const SizedBox(height: 8),
+        ...lines,
+      ],
     );
   }
 }

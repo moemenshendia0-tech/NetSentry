@@ -14,6 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from api.malwarebazaar import MalwareIntelEnvelope, MalwareIntelError, lookup_hash
 from api.kali_static import KaliStaticError, inspect_sample
+from api.ai_explainer import AIExplanationError, explain_alert
 from api.network_analysis import build_network_analysis
 from api.malware_analysis import (
     AnalysisCase,
@@ -339,6 +340,13 @@ async def kali_static_error_handler(request: Request, exc: KaliStaticError):
         content={"error": {"code": exc.code, "message": exc.message}},
     )
 
+@app.exception_handler(AIExplanationError)
+async def ai_explanation_error_handler(request: Request, exc: AIExplanationError):
+    return JSONResponse(
+        status_code=exc.status_code,
+        content={"error": {"code": exc.code, "message": exc.message}},
+    )
+
 
 @app.get("/health")
 def health():
@@ -436,6 +444,23 @@ def get_alert_triage(alert_id: str, capture_id: str | None = None):
             return JSONResponse(status_code=404, content={"error": {"code": "alert_not_found", "message": "Alert not found"}})
     return {"triage": build_alert_triage(alerts[position], position)}
 
+
+@app.post("/api/alerts/{alert_id}/explain")
+def explain_alert_route(alert_id: str, capture_id: str | None = None):
+    match = ALERT_ID_PATTERN.fullmatch(alert_id)
+    if not match:
+        return JSONResponse(status_code=404, content={"error": {"code": "alert_not_found", "message": "Alert not found"}})
+    position = int(match.group(1)) - 1
+    payload = load_dataset()
+    alerts = payload["alerts"]
+    if position < 0 or position >= len(alerts):
+        return JSONResponse(status_code=404, content={"error": {"code": "alert_not_found", "message": "Alert not found"}})
+    if capture_id is not None:
+        captures = normalize_captures(payload, alerts)
+        selected_ids = {id(alert) for alert in filter_by_capture(alerts, captures, capture_id)}
+        if id(alerts[position]) not in selected_ids:
+            return JSONResponse(status_code=404, content={"error": {"code": "alert_not_found", "message": "Alert not found"}})
+    return {"explanation": explain_alert(alert_id, alerts[position])}
 
 @app.get("/api/captures")
 def list_captures():

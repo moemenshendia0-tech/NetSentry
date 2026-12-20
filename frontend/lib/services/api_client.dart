@@ -5,6 +5,7 @@ import 'package:http/http.dart' as http;
 
 import '../models/alert.dart';
 import '../models/alert_triage.dart';
+import '../models/ai_explanation.dart';
 import '../models/alerts_page.dart';
 import '../models/capture.dart';
 import '../models/dashboard_stats.dart';
@@ -99,6 +100,54 @@ class ApiClient {
       throw const ApiException('The API returned an invalid triage response.');
     }
     return AlertTriage.fromJson(triage);
+  }
+
+  Future<AIExplanation> explainAlert(
+    String alertId, {
+    String? captureId,
+  }) async {
+    final parameters = <String, String>{
+      if (_hasValue(captureId)) 'capture_id': captureId!,
+    };
+    final uri = Uri.parse(
+      '$_baseUrl/api/alerts/${Uri.encodeComponent(alertId)}/explain',
+    ).replace(queryParameters: parameters.isEmpty ? null : parameters);
+    late final http.Response response;
+    try {
+      response = await _client
+          .post(
+            uri,
+            headers: const {
+              'Accept': 'application/json',
+              'Content-Type': 'application/json',
+            },
+            body: '{}',
+          )
+          .timeout(const Duration(minutes: 3));
+    } on TimeoutException {
+      throw const ApiException(
+        'AI analysis is taking longer than expected. The local model may still be running; retry in a moment.',
+        code: 'ai_timeout',
+      );
+    } on Exception catch (error) {
+      throw ApiException('Cannot reach the backend: $error');
+    }
+    final decoded = _decode(response);
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      final error = decoded['error'];
+      throw ApiException(
+        error is Map
+            ? error['message']?.toString() ?? 'AI analysis failed.'
+            : 'AI analysis failed.',
+        statusCode: response.statusCode,
+        code: error is Map ? error['code']?.toString() : null,
+      );
+    }
+    final explanation = decoded['explanation'];
+    if (explanation is! Map<String, dynamic>) {
+      throw const ApiException('The API returned an invalid AI explanation.');
+    }
+    return AIExplanation.fromJson(explanation);
   }
 
   Future<DashboardStats> getStats({String? captureId}) async {
