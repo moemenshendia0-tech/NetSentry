@@ -17,6 +17,7 @@ The project helps organize evidence for investigation. Alerts, indicators, and p
 - [155-alert restore and verification record](reports/RESTORE_155_2026-12-02.md) — runtime restore, provenance, and checks.
 - [Docker runbook](RUNBOOK.md) — deployment, health checks, backup/restore, and optional RITA.
 - [Start the verified local demo](#start-the-verified-local-demo) — one-command launcher.
+- [LinkedIn post and demo video](https://www.linkedin.com/posts/moemen-shendia_depi-cybersecurity-soc-ugcPost-7540450064960241664-g0mD/) — project announcement.
 
 ## Project Overview
 
@@ -512,7 +513,7 @@ after checking its configured root, file hash, backend service or distribution,
 and tools; do not imply that it connects to the separate Kali workspace or that
 it is an isolated sandbox.
 
-<!-- Demo video: add the LinkedIn post link and a thumbnail (for example docs/diagrams/demo-thumbnail.png) here once the post is published. -->
+**Demo video and project announcement:** [NetSentry on LinkedIn](https://www.linkedin.com/posts/moemen-shendia_depi-cybersecurity-soc-ugcPost-7540450064960241664-g0mD/) — graduation project for the Digital Egypt Pioneers Initiative (DEPI), Cyber Security Incident Response Analyst track.
 
 The repository does not contain the Kali sample or its raw analysis evidence.
 The static-analysis walkthrough therefore depends on evidence retained outside
